@@ -28,7 +28,7 @@ export function currenciesSeen(html) {
   walk(root, 0);
   return [...out].sort();
 }
-export async function leituraBr({ allow: allowRaw, direct: directRaw, fetchImpl = fetch, now = () => Date.now(), region = null, verifier = null } = {}) {
+export async function leituraBr({ allow: allowRaw, direct: directRaw, fetchImpl = fetch, now = () => Date.now(), region = null, verifier = null, fn = null } = {}) {
   const allow = validateAllowlist(allowRaw), direct = validateDirectAuthorization(directRaw, allow);
   const started = new Date(now()).toISOString();
   const kits = [];
@@ -53,5 +53,5 @@ export async function leituraBr({ allow: allowRaw, direct: directRaw, fetchImpl 
     }
   }
   const ok = kits.length === direct.products.length && kits.every((k) => k.verdict === PASS && k.currency === "BRL" && k.cash_price === k.expected_brl) && conteudoPronto?.closed === true;
-  return { schema: LEITURA_SCHEMA, started_at: started, finished_at: new Date(now()).toISOString(), region, verifier, verdict: ok ? PASS : FAIL, kits, conteudo_pronto: conteudoPronto };
+  return { schema: LEITURA_SCHEMA, started_at: started, finished_at: new Date(now()).toISOString(), region, verifier, function: fn, verdict: ok ? PASS : FAIL, kits, conteudo_pronto: conteudoPronto };
 }

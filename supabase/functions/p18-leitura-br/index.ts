@@ -1,7 +1,7 @@
 // @ts-nocheck
 // GERADO por scripts/p18/edge/build.mjs — NÃO EDITAR À MÃO. Edge Function Supabase "p18-leitura-br" (ZEVANORY).
 // Somente GET; só os 6 links fixos da lista autorizada; sem cookie, sem sessão da Hotmart, sem segredo.
-// Fontes: verifier_sha256=e770f2ec50ad857cfcadfd49f3c211966838c383a7942e0d193995edc57ceee1 allowlist_sha256=5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2 direct_sha256=a139512450dcdb86c13115705a80e2dd29c129e7ddf0d2606da7344aa2b312db handler_sha256=65cc92611a0bdcd6df16aea072dbce8363d3ab4361a67f01d631f646df45d982
+// Fontes: verifier_sha256=e770f2ec50ad857cfcadfd49f3c211966838c383a7942e0d193995edc57ceee1 allowlist_sha256=5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2 direct_sha256=a139512450dcdb86c13115705a80e2dd29c129e7ddf0d2606da7344aa2b312db handler_sha256=d61c32d22134684f28e3b327d186dcd141f9d3939f3ad839a24331520ac95891
 // ---------------------------------------------------------------- verificador oficial (regras)
 // ZEVANORY | P18, verificação COMERCIAL dos links de venda (Roteiro v4.9, seção 5/P18, R15; VC-H controles 7 e 10).
 // "HTTP 200 sozinho não basta": cada link de compra precisa apontar para o produto certo (lista fechada
@@ -619,7 +619,7 @@ export function currenciesSeen(html) {
   walk(root, 0);
   return [...out].sort();
 }
-export async function leituraBr({ allow: allowRaw, direct: directRaw, fetchImpl = fetch, now = () => Date.now(), region = null, verifier = null } = {}) {
+export async function leituraBr({ allow: allowRaw, direct: directRaw, fetchImpl = fetch, now = () => Date.now(), region = null, verifier = null, fn = null } = {}) {
   const allow = validateAllowlist(allowRaw), direct = validateDirectAuthorization(directRaw, allow);
   const started = new Date(now()).toISOString();
   const kits = [];
@@ -644,7 +644,7 @@ export async function leituraBr({ allow: allowRaw, direct: directRaw, fetchImpl 
     }
   }
   const ok = kits.length === direct.products.length && kits.every((k) => k.verdict === PASS && k.currency === "BRL" && k.cash_price === k.expected_brl) && conteudoPronto?.closed === true;
-  return { schema: LEITURA_SCHEMA, started_at: started, finished_at: new Date(now()).toISOString(), region, verifier, verdict: ok ? PASS : FAIL, kits, conteudo_pronto: conteudoPronto };
+  return { schema: LEITURA_SCHEMA, started_at: started, finished_at: new Date(now()).toISOString(), region, verifier, function: fn, verdict: ok ? PASS : FAIL, kits, conteudo_pronto: conteudoPronto };
 }
 
 // ---------------------------------------------------------------- servidor
@@ -832,12 +832,16 @@ const DIRECT = {
   }
  ]
 };
-const META = {"verifier_sha256":"e770f2ec50ad857cfcadfd49f3c211966838c383a7942e0d193995edc57ceee1","allowlist_sha256":"5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2","direct_sha256":"a139512450dcdb86c13115705a80e2dd29c129e7ddf0d2606da7344aa2b312db","handler_sha256":"65cc92611a0bdcd6df16aea072dbce8363d3ab4361a67f01d631f646df45d982"};
+const META = {"verifier_sha256":"e770f2ec50ad857cfcadfd49f3c211966838c383a7942e0d193995edc57ceee1","allowlist_sha256":"5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2","direct_sha256":"a139512450dcdb86c13115705a80e2dd29c129e7ddf0d2606da7344aa2b312db","handler_sha256":"d61c32d22134684f28e3b327d186dcd141f9d3939f3ad839a24331520ac95891"};
+// Identidade da função: sha256 deste arquivo inteiro (com o marcador no lugar do próprio hash) e o projeto Supabase
+// onde roda (SUPABASE_URL do runtime). O monitor reconstrói o arquivo do repositório e exige o mesmo bundle_sha256.
+const BUNDLE_SHA256 = "daf2c5bda4c801cc6be58655df5c8963a3aeb612c12045a573febb1d90d5d4c4";
+const projectRef = () => { try { const h = new URL(Deno.env.get("SUPABASE_URL") ?? "").hostname; const ref = h.split(".")[0]; return /^[a-z0-9]{20}$/.test(ref) && h === ref + ".supabase.co" ? ref : null; } catch { return null; } };
 Deno.serve(async (req) => {
   const u = new URL(req.url);
   if (req.method !== "GET") return new Response(JSON.stringify({ error: "only_get" }), { status: 405, headers: { "content-type": "application/json", allow: "GET" } });
   if (u.search) return new Response(JSON.stringify({ error: "no_parameters" }), { status: 400, headers: { "content-type": "application/json" } });
   const region = Deno.env.get("SB_REGION") ?? null;
-  const r = await leituraBr({ allow: ALLOW, direct: DIRECT, region, verifier: META });
+  const r = await leituraBr({ allow: ALLOW, direct: DIRECT, region, verifier: META, fn: { bundle_sha256: BUNDLE_SHA256, project_ref: projectRef() } });
   return new Response(JSON.stringify(r), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 });

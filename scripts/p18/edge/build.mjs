@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const OUT = "supabase/functions/p18-leitura-br/index.ts";
+export const BUNDLE_MARK = "__P18_BUNDLE_SHA256__";
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 // Portável (Windows com core.autocrlf): toda fonte é lida com fim de linha normalizado para \n antes de cortar e de
 // calcular o sha256; assim o hash e o arquivo gerado são os mesmos em qualquer sistema.
@@ -39,20 +40,26 @@ ${h}
 const ALLOW = ${jsonLiteral(allow)};
 const DIRECT = ${jsonLiteral(direct)};
 const META = ${JSON.stringify(meta)};
+// Identidade da função: sha256 deste arquivo inteiro (com o marcador no lugar do próprio hash) e o projeto Supabase
+// onde roda (SUPABASE_URL do runtime). O monitor reconstrói o arquivo do repositório e exige o mesmo bundle_sha256.
+const BUNDLE_SHA256 = "${BUNDLE_MARK}";
+const projectRef = () => { try { const h = new URL(Deno.env.get("SUPABASE_URL") ?? "").hostname; const ref = h.split(".")[0]; return /^[a-z0-9]{20}$/.test(ref) && h === ref + ".supabase.co" ? ref : null; } catch { return null; } };
 Deno.serve(async (req) => {
   const u = new URL(req.url);
   if (req.method !== "GET") return new Response(JSON.stringify({ error: "only_get" }), { status: 405, headers: { "content-type": "application/json", allow: "GET" } });
   if (u.search) return new Response(JSON.stringify({ error: "no_parameters" }), { status: 400, headers: { "content-type": "application/json" } });
   const region = Deno.env.get("SB_REGION") ?? null;
-  const r = await leituraBr({ allow: ALLOW, direct: DIRECT, region, verifier: META });
+  const r = await leituraBr({ allow: ALLOW, direct: DIRECT, region, verifier: META, fn: { bundle_sha256: BUNDLE_SHA256, project_ref: projectRef() } });
   return new Response(JSON.stringify(r), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 });
 `;
-  return { out, meta };
+  // bundle_sha256 = sha256 do arquivo com o marcador; depois o marcador recebe o próprio hash (verificável por rebuild).
+  const bundle_sha256 = sha(out);
+  return { out: out.replace(BUNDLE_MARK, bundle_sha256), meta: { ...meta, bundle_sha256 } };
 }
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const { out, meta } = build();
   mkdirSync(join(ROOT, dirname(OUT)), { recursive: true });
   writeFileSync(join(ROOT, OUT), out);
-  console.log("P18_LEITURA_BR_BUILD " + OUT + " " + Object.entries(meta).map(([k, x]) => k + "=" + x.slice(0, 12)).join(" ") + " bundle_sha256=" + sha(out));
+  console.log("P18_LEITURA_BR_BUILD " + OUT + " " + Object.entries(meta).map(([k, x]) => k + "=" + x.slice(0, 12)).join(" ") + " file_sha256=" + sha(out));
 }
