@@ -254,11 +254,21 @@ const MIN_DAYS_BEFORE = { 1: 2, 2: 5, 3: 3, 4: 4 };
 // porque roda isolado nos gates do P09). Conteúdo Pronto nunca é oferta da sequência.
 const HOTMART_KIT_SLUGS = Object.freeze(["ia-na-pratica", "vendas-na-pratica", "lucro-e-caixa", "combo-ia-vendas", "negocio-completo"]);
 export const NURTURE_OFFER_SLUGS = Object.freeze([...new Set([...Object.values(OFFERS).map((o) => o.slug), "negocio-completo"])]);
+// Orçamento do Workers Free (50 subrequisições externas por invocação; cada consulta ao banco e cada envio contam).
+// Fixas: esquema 3 + teto de consentimento 1 + ofertas retidas 1 + lote 1 + retenção diária 4 = 10; por lead, no máximo
+// 3 (reserva, envio e liberação se o envio falhar). Lote de 10: 10 + 3 x 10 = 40 (margem de 20%). Além do teto estático,
+// cada execução MEDE o que gastou (out.subrequests, no batimento) e para o laço antes de passar de
+// NURTURE_SUBREQUEST_BUDGET, reservando a retenção; o restante fica para a execução seguinte (ordem por nurture_at).
+export const NURTURE_BATCH = 10;
+export const NURTURE_SUBREQUEST_BUDGET = 45;
+const NURTURE_RETENTION_RESERVE = 5, NURTURE_PER_LEAD_MAX = 3;
 export async function runLeadNurture(env, { sqlFactory, salesOpen: fullSwitchOpen = false, hotmartOpen = false, now = Date.now() } = {}) {
   // salesOpen (aqui) = compra possível para as ofertas da sequência: interruptor completo OU modo Hotmart dos 5 kits.
   const salesOpen = fullSwitchOpen === true || (hotmartOpen === true && NURTURE_OFFER_SLUGS.every((slug) => HOTMART_KIT_SLUGS.includes(slug)));
   if (!env.DATABASE_URL || !sqlFactory) return { ok: false, reason: "lead_nurture_unconfigured" };
-  const sql = sqlFactory(env.DATABASE_URL);
+  const rawSql = sqlFactory(env.DATABASE_URL);
+  let used = 0; // subrequisições externas desta execução (consultas ao banco + envios), medidas, não estimadas
+  const sql = { query: (...a) => { used++; return rawSql.query(...a); } };
   await ensureLeadSchema(sql);
   // Consent cap in ONE query (not one per lead: the hourly run shares 50 external subrequests).
   for (const [version, followups] of Object.entries(CONSENT_FOLLOWUPS)) {
@@ -276,9 +286,10 @@ export async function runLeadNurture(env, { sqlFactory, salesOpen: fullSwitchOpe
   }
   // With sales closed only the tips (steps 0/1) enter the batch, so held offers never starve them.
   const due = await sql.query(`select email, name, nurture_step, nurture_at, consent_version, subject_ref from zevanory_leads
-      where status='confirmed' and nurture_step < $1 and (nurture_step < 2 or $2::boolean) and nurture_at < now() - interval '2 days' order by nurture_at asc limit 50`, [NURTURE_DONE, salesOpen === true]);
+      where status='confirmed' and nurture_step < $1 and (nurture_step < 2 or $2::boolean) and nurture_at < now() - interval '2 days' order by nurture_at asc limit $3`, [NURTURE_DONE, salesOpen === true, NURTURE_BATCH]);
   const out = { ok: true, checked: due.length, sent: 0, held: heldNow, ...(expiredHeld ? { expired_held: expiredHeld } : {}) };
   for (const lead of due) {
+    if (used + NURTURE_PER_LEAD_MAX > NURTURE_SUBREQUEST_BUDGET - NURTURE_RETENTION_RESERVE) { out.deferred = (out.deferred || 0) + 1; continue; }
     const step = Number(lead.nurture_step);
     const since = now - new Date(lead.nurture_at).getTime();
     // The consent text bounds the sequence: never send more e-mails than the person agreed to.
@@ -305,11 +316,13 @@ export async function runLeadNurture(env, { sqlFactory, salesOpen: fullSwitchOpe
     const mail = nurtureEmail(step, { name: lead.name, optOutUrl, interest, salesOpen });
     if (!mail) { await sql.query("update zevanory_leads set nurture_step=$2 where email=$1 and nurture_step=$3", [lead.email, step, step + 1]); out.held += 1; continue; }
     // Idempotency key: same value as before for legacy leads would need the plain hash; a keyed one is used now.
+    used++;
     const ok = await sendEmail(env, { to: lead.email, ...mail, unsubscribeUrl: optOutUrl, idempotencyKey: `zevanory-lead-${ref || (await sha256Hex(lead.email))}-s${step}` });
     if (ok) out.sent += 1;
     else await sql.query("update zevanory_leads set nurture_step=$2 where email=$1 and nurture_step=$3", [lead.email, step, step + 1]); // send failed: release the claim
   }
   try { out.retention = await runLeadRetention(env, sql); } catch (error) { out.retention = { ok: false, reason: error instanceof Error ? error.message.slice(0, 80) : "retention_failed" }; }
+  out.subrequests = used;
   return out;
 }
 

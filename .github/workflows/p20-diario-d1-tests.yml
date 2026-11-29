@@ -35,6 +35,7 @@ on:
       - "worker/diario-reconcilia.mjs"
       - "worker/data-backup.mjs"
       - "worker/lead-magnet.mjs"
+      - "worker/nurture-dispatch.mjs"
       - "worker/refund-provider-claims.mjs"
       - "tests/p20-diario-reconcilia.test.mjs"
       - "scripts/ci/mutants_p20_diario_reconcilia.py"

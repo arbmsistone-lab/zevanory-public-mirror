@@ -15,6 +15,7 @@ on:
       - "data/politica-unica.json"
       - "worker/politica-unica.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "scripts/sales_policy.py"
       - "scripts/build_sales_public.py"
       - ".github/workflows/p13-windows-portability.yml"

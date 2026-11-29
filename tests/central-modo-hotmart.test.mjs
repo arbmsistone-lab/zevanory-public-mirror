@@ -40,7 +40,7 @@ test("helper: purchaseOpenFor = interruptor completo OU (modo Hotmart E um dos 5
   for (const k of ["ZEV-IA-011", "ZEV-VEN-011", "ZEV-LCX-011", "ZEV-CMB-011", "ZEV-NGC-011", ...HOTMART_KIT_SLUGS]) assert.equal(await purchaseOpenFor(hm, k), true, k);
   assert.deepEqual([hotmartKit("ZEV-LCX-011").price, hotmartKit("combo-ia-vendas").price, hotmartKit("ZEV-NGC-011").price], [147, 157, 247]);
   assert.equal(await purchaseOpenFor(hm, "conteudo-pronto"), false, "assinatura segue o interruptor completo");
-  assert.deepEqual(await readPurchaseMode(hm), { full: false, hotmart: true });
+  assert.deepEqual(await readPurchaseMode(hm), { full: false, hotmart: true, direct: false });
   // O interruptor completo continua fechado: /api/sales/status responde open=false; /api/sales/hotmart-status, open=true.
   const st = await (await handleSalesControl(new Request("https://zevanory.api.br/api/sales/status"), hm)).json();
   const hs = await (await handleSalesControl(new Request("https://zevanory.api.br/api/sales/hotmart-status"), hm)).json();
@@ -136,12 +136,14 @@ test("cross-post: no modo Hotmart a legenda só leva o caminho /hotmart/<slug> d
   assert.equal(hasCheckoutCta(captionFor(closed, "telegram")), false, "fechado continua sem chamada de compra");
 });
 
-test("Worker central: chats leem /api/sales/hotmart-status e a nutrição horária recebe o modo Hotmart", () => {
+test("Worker central: chats leem /api/sales/hotmart-status e a nutrição (rota própria) recebe o modo Hotmart", () => {
   const src = readTextNormalized(new URL("../worker/cloudflare-worker.compat.mjs", import.meta.url));
   const reads = src.match(/hotmartOpen\s*:\s*async\s*\(\)\s*=>\s*\{\s*const st\s*=\s*await handleSalesControl\(new Request\("https:\/\/zevanory\.api\.br\/api\/sales\/hotmart-status"/g) || [];
   assert.equal(reads.length, 2, "chat público e chat interno");
-  assert.match(src, /const nurtureHotmartOpen = !salesOpen && \(await hotmartKitsOpen\(normalized\)\);/);
-  assert.match(src, /runLeadNurture\(normalized, \{ sqlFactory: whatsappProofDatabase, salesOpen, hotmartOpen: nurtureHotmartOpen \}\)/);
+  // Nutrição na própria invocação (SELF, /api/internal/nurture/self), fora do ciclo horário que esgotava as 50 subrequisições.
+  assert.match(src, /const hotmartOpenNow=!salesOpenNow&&\(await hotmartKitsOpen\(normalized\)\.catch\(\(\)=>false\)\);/);
+  assert.match(src, /runLeadNurture\(normalized,\{sqlFactory:whatsappProofDatabase,salesOpen:salesOpenNow,hotmartOpen:hotmartOpenNow\}\)/);
+  assert.equal((src.match(/runLeadNurture\(/g) || []).length, 1, "uma única chamada de nutrição: a da rota própria");
   assert.doesNotMatch(src, /applySalesSwitch\([^)]*hotmart/i, "o modo Hotmart nunca abre o interruptor completo do bundle");
 });
 

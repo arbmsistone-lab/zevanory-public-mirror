@@ -43,6 +43,8 @@ function kvWith(state) {
   if (state === "hotmart_paused") m.set(PAUSE, "1");
   if (state === "hotmart_wrong_channel") m.set(HOTMART, hotmartRecord({ channel: "mercadopago" }));
   if (state === "hotmart_incomplete") m.set(HOTMART, hotmartRecord({ authorization: "" }));
+  // C1: interruptor próprio dos links diretos (sales:direct:v1), com a vitrine e o modo Hotmart do site fechados.
+  if (state === "direct") m.set("sales:direct:v1", JSON.stringify({ open: true, at: nowIso.slice(0, 19) + "Z", by: "owner-test", decision: "teste C1 links diretos" }));
   return {
     m,
     async get(k) { if (state === "throw" && k === SALES) throw new Error("kv_down"); if (state === "hotmart_throw" && k === HOTMART) throw new Error("kv_down"); return m.get(k) ?? null; },
@@ -245,7 +247,25 @@ test("H: modo Hotmart (interruptor completo fechado + sales:hotmart:v1) => 5 kit
     assert.equal(await hotmartKitsOpen({ ZEVANORY_PRIVATE_ARTIFACTS: kvWith(state) }), false, state);
     assert.equal(await purchaseOpenFor({ ZEVANORY_PRIVATE_ARTIFACTS: kvWith(state) }, "ZEV-IA-011"), false, state);
     const r = await runEngine(state);
-    for (const t of r.texts) { assert.ok(t.includes(CLOSED_LABEL), state + ": " + t); assert.deepEqual(salesLockViolations(t), [], state); }
+    assert.equal(r.texts.length, 1, state + ": publica a versão fechada");
+    for (const t of r.texts) { assert.ok(t.includes(CLOSED_LABEL), state + ": " + t); assert.deepEqual(salesLockViolations(t), [], state); assert.doesNotMatch(t, /\/ir\?/, state + ": sem link direto sem o interruptor C1"); }
+  }
+  // C1: com o interruptor sales:direct:v1 aberto (vitrine e modo Hotmart do site fechados) => caminho rastreado /ir do kit.
+  const c1 = await runEngine("direct");
+  assert.equal(c1.texts.length, 1, "c1: publica: " + JSON.stringify(c1.out.outcomes));
+  assert.match(c1.texts[0], /https:\/\/vendas\.zevanory\.api\.br\/hotmart\/ia-na-pratica\/ir\?utm_source=bluesky/, "c1: link rastreado: " + c1.texts[0]);
+  assert.doesNotMatch(c1.texts[0], /\/comprar/);
+  {
+    const e = calendarEntry("2026-10-10");
+    const dd = generateNative(e, "bluesky", { hotmartOpen: true, direct: true });
+    assert.equal(validateDraft({ draft: dd, entry: e, hotmartOpen: true, direct: true }).ok, true, "c1: rascunho direto válido");
+    const tampered = { ...dd, link: dd.link.replace("/ia-na-pratica/ir", "/lucro-e-caixa/ir") };
+    assert.ok(validateDraft({ draft: tampered, entry: e, hotmartOpen: true, direct: true }).reasons.includes("direct_link_not_authorized"), "c1: link adulterado recusado");
+    // Fixture SINTÉTICA: sexto produto com página e kit, fora da lista autorizada => erro, nunca link direto.
+    const sx = { ...e, product: { ...e.product, sku: "ZEV-SXT-999" } };
+    const inj = { pages: { "ZEV-SXT-999": "kit-sintetico-sexto" }, kitOf: (sku) => (sku === "ZEV-SXT-999" ? { slug: "kit-sintetico-sexto" } : null), directSlugs: ["ia-na-pratica"] };
+    assert.throws(() => productLink(sx, "bluesky", { hotmartOpen: true, direct: true }, inj), /direct_kit_not_authorized/, "c1 sintético: sexto produto recusado");
+    assert.match(productLink(sx, "bluesky", { hotmartOpen: true, direct: true }, { ...inj, directSlugs: ["kit-sintetico-sexto"] }), /\/hotmart\/kit-sintetico-sexto\/ir\?/, "c1 sintético: controle positivo");
   }
   // A pausa da autopublicação criativa continua valendo no modo Hotmart.
   const paused = await runEngine("hotmart_paused");

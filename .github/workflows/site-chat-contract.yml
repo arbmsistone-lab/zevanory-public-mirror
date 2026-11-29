@@ -10,6 +10,7 @@ on:
       - ".github/workflows/site-chat-contract.yml"
       - "worker/site-chat.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "worker/cloudflare-worker.compat.mjs"
       - "worker/support-knowledge.mjs"
       - "worker/whatsapp-conversation.mjs"

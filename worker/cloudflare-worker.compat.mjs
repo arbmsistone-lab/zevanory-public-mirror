@@ -51,6 +51,7 @@ import { runOwnerAlertDigest, alertFinancialProofStale } from "./owner-alerts.mj
 import { OWNER_CHAT_RELEASE_PHASE } from "./owner-chat-release.mjs";
 import { handleOwnerChat, runOwnerChatSentinel, runOwnerChatRetention, isOwnerChatPath } from "./owner-chat.mjs";
 import { handleLeadMagnet, runLeadNurture } from "./lead-magnet.mjs";
+import { NURTURE_SELF_PATH, dispatchNurture, handleNurtureSelfRequest } from "./nurture-dispatch.mjs";
 import { runSupportEvalIfDue } from "./support-eval.mjs";
 import { runDataBackup, finalizeBackup, planBackup, backupRunParams, tokenOk as backupTokenOk } from "./data-backup.mjs";
 import { handleReviews } from "./reviews.mjs";
@@ -134,7 +135,17 @@ const wrapped = {
     // qualquer outra subrequisição. Em ABANDONO_STAGE "desligado" o cron nunca chama estas rotas.
     { const p=new URL(request.url).pathname;
       if(p===ABANDONO_DRAIN_PATH)return handleAbandonmentDrainRequest(request,normalized);
-      if(p===ABANDONO_RETENTION_PATH)return handleAbandonmentRetentionRequest(request,normalized); }
+      if(p===ABANDONO_RETENTION_PATH)return handleAbandonmentRetentionRequest(request,normalized);
+      // Nutrição dos leads em invocação própria (SELF, token HMAC de minuto): orçamento próprio de subrequisições.
+      if(p===NURTURE_SELF_PATH)return handleNurtureSelfRequest(request,normalized,{putBeat,run:async()=>{
+        resetSalesSwitchCache();
+        const salesOpenNow=applySalesSwitch(await readSalesSwitch(normalized).catch(()=>null));
+        // Ofertas também no modo Hotmart (5 kits pela Hotmart, interruptor completo fechado; erro = fechado).
+        const hotmartOpenNow=!salesOpenNow&&(await hotmartKitsOpen(normalized).catch(()=>false));
+        const out=await runLeadNurture(normalized,{sqlFactory:whatsappProofDatabase,salesOpen:salesOpenNow,hotmartOpen:hotmartOpenNow});
+        console.info("lead_nurture",JSON.stringify(out));
+        return out;
+      }}); }
     // Chat do Proprietário: autenticação ANTES de qualquer KV/banco (NC-1030-07), antes do interruptor de vendas.
     if (isOwnerChatPath(new URL(request.url).pathname)) return handleOwnerChat(request, normalized, { isAdminAuthorized, sqlFactory: whatsappProofDatabase, sessionAuthority: OWNER_CHAT_RELEASE_PHASE });
     applySalesSwitch(await readSalesSwitch(normalized));
@@ -904,9 +915,10 @@ wrapped.scheduled = async (controller, rawEnv, ctx) => {
   // "Too many subrequests by single Worker invocation" (Workers Free: 50 per invocation).
   tasks.push(runPaidDeliveryWatchdog(normalized).then((out) => { mark("delivery_watchdog", out?.ok !== false, out?.reason); console.info("paid_delivery_watchdog", JSON.stringify(out)); }).catch((error) => { mark("delivery_watchdog", false, error instanceof Error ? error.message : error); console.error("paid_delivery_watchdog_failed", error instanceof Error ? error.message : String(error)); }));
   tasks.push(runSupportEvalIfDue(normalized).then((out) => console.info("support_eval", JSON.stringify(out))).catch((error) => console.error("support_eval_failed", error instanceof Error ? error.message : String(error))));
-  // Nutrição: ofertas também no modo Hotmart (5 kits pela Hotmart, interruptor completo fechado; erro = fechado).
-  const nurtureHotmartOpen = !salesOpen && (await hotmartKitsOpen(normalized));
-  tasks.push(runLeadNurture(normalized, { sqlFactory: whatsappProofDatabase, salesOpen, hotmartOpen: nurtureHotmartOpen }).then((out) => { mark("nurture", out?.ok !== false, out?.reason); beat.nurture = { checked: Number(out?.checked) || 0, sent: Number(out?.sent) || 0, held: Number(out?.held) || 0 }; console.info("lead_nurture", JSON.stringify(out)); }).catch((error) => { mark("nurture", false, error instanceof Error ? error.message : error); console.error("lead_nurture_failed", error instanceof Error ? error.message : String(error)); }));
+  // Nutrição: roda na invocação própria do Worker (SELF; worker/nurture-dispatch.mjs). Aqui ela falhava quase toda
+  // hora com "Too many subrequests by single Worker invocation" (Workers Free: 50 por invocação, divididas com prova
+  // financeira, pós-venda, vigias e retenções). O resultado entra no batimento horário e no batimento próprio.
+  tasks.push(dispatchNurture(normalized).then((out) => { mark("nurture", out.ok === true, out.reason); if (out.nurture) beat.nurture = out.nurture; console.info("lead_nurture_dispatch", JSON.stringify({ via: out.via, status: out.status ?? null, ok: out.ok })); }).catch(() => mark("nurture", false, "dispatch_exception")));
   tasks.push(runOwnerAlertDigest(normalized).then((out) => console.info("owner_alert_digest", JSON.stringify(out))).catch((error) => console.error("owner_alert_digest_failed", error instanceof Error ? error.message : String(error))));
   tasks.push(runRefundWatchdog(normalized, Date.now(), { sqlFactory: whatsappProofDatabase }).then((out) => console.info("refund_watchdog", JSON.stringify(out))).catch((error) => console.error("refund_watchdog_failed", error instanceof Error ? error.message : String(error))));
   // Retenção do chat do site (30 dias / 180 dias após encerramento / contadores 2 dias): uma vez por dia, às 06 UTC.

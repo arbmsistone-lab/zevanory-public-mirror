@@ -10,7 +10,9 @@ on:
     paths:
       - "worker/funnel.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "worker/lead-magnet.mjs"
+      - "worker/nurture-dispatch.mjs"
       - "scripts/audit/funnel-counting.mjs"
       - "scripts/audit/command-center-snapshot.mjs"
       # Relatório diário real + Diagnosticador v1 (Plano Mestre v1.2, F1): mesmo snapshot e funil deste workflow.
