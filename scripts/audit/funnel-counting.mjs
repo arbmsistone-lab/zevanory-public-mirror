@@ -270,7 +270,10 @@ export function classifyHotmartProbe(p) {
   if (p.errorCode) return "inconclusive";
   return p.offerMarker && !p.blockedText ? "accepting" : "inconclusive";
 }
-export function hotmartLockState(probes, salesOpen, hotmartOpen) {
+// directAuthorized: slugs da decisão comercial vigente (data/p18-hotmart-direct-authorization.json, já validada pelo
+// verificador da P18): com a vitrine do site fechada, SÓ esses kits podem aceitar pagamento, pelo link direto da Hotmart.
+// Ausente ou inválida => regra antiga (qualquer oferta aceitando com vendas fechadas é P0). Oferta fora da lista = P0 sempre.
+export function hotmartLockState(probes, salesOpen, hotmartOpen, directAuthorized = null) {
   const list = (probes || []).map((p) => ({ slug: p.slug, state: classifyHotmartProbe(p), errorCode: p.errorCode || null }));
   const accepting = list.filter((p) => p.state === "accepting").map((p) => p.slug);
   const closed = list.filter((p) => p.state === "closed").map((p) => p.slug);
@@ -284,6 +287,12 @@ export function hotmartLockState(probes, salesOpen, hotmartOpen) {
     return { ...base, leaking, state: kitsAccepting.length === HOTMART_KIT_OFFERS.length ? "selling_hotmart" : "degraded_hotmart", severity: null };
   }
   if (salesOpen === false) {
+    const auth = Array.isArray(directAuthorized) && directAuthorized.length && directAuthorized.every((x) => typeof x === "string" && HOTMART_KIT_OFFERS.includes(x)) ? directAuthorized : null;
+    if (auth && accepting.length) {
+      const leaking = accepting.filter((slug) => !auth.includes(slug));
+      if (leaking.length) return { ...base, leaking, state: "p0_bypass", severity: "P0" };
+      return { ...base, leaking, state: auth.every((slug) => accepting.includes(slug)) ? "selling_direct_authorized" : "degraded_direct_authorized", severity: null };
+    }
     if (accepting.length) return { ...base, state: "p0_bypass", severity: "P0" };
     return { ...base, state: closed.length === list.length ? "closed" : "unverified", severity: null };
   }

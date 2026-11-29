@@ -44,7 +44,10 @@
    "H2 Conteúdo Pronto aceitando não é P0 no modo Hotmart": "no modo Hotmart, oferta fora dos 5 kits (Conteúdo Pronto) aceitando pagamento deixa de levantar P0",
    "H3 inventário aceita kit fora do ar no modo Hotmart": "inventário Hotmart aceita degraded_hotmart (kit sem aceitar pagamento) como prova",
    "H4 painel diz vendas fechadas no modo Hotmart": "snapshot ignora o modo Hotmart no texto do checkoutMode (volta a dizer vendas fechadas)",
-   "H5 caminho de compra ignora o modo Hotmart": "snapshot avalia o caminho de compra sem hotmartOpen: /comprar/ levando à Hotmart vira divergência"
+   "H5 caminho de compra ignora o modo Hotmart": "snapshot avalia o caminho de compra sem hotmartOpen: /comprar/ levando à Hotmart vira divergência",
+   "D1 oferta fora da autorização direta não é P0": "hotmartLockState com autorização direta deixa de levantar p0_bypass para oferta aceitando fora da lista autorizada (Conteúdo Pronto ou kit não autorizado)",
+   "D2 autorização direta sem conferência da lista fechada": "hotmartLockState aceita autorização direta com slug fora da lista fechada dos 5 kits",
+   "D3 inventário aceita kit autorizado fora do ar": "inventário passa a contar degraded_direct_authorized como prova"
   },
   "mutants": {
    "F1 rótulo Hotmart no ledger próprio é contado": {
@@ -151,7 +154,13 @@
       "why": "a sonda 049 (/error, errorCode, sem blockedText, sem marcador) vira inconclusive em vez de closed"
      }
     ],
-    "secondary": []
+    "secondary": [
+     {
+      "test_pattern": "vitrine fechada + links diretos autorizados",
+      "assertion_pattern": "[FU20.10]",
+      "justification": "sem reconhecer o 049, as seis sondas fechadas deixam de dar 'closed' também com a autorização direta"
+     }
+    ]
    },
    "F11 P0 não levantado com oferta aceitando": {
     "primary": [
@@ -166,6 +175,11 @@
       "test_pattern": "modo Hotmart: 5 kits aceitando",
       "assertion_pattern": "[FU19.3]",
       "justification": "com o modo Hotmart desconhecido (null) o ramo fechado é o mesmo do F11: os 5 kits aceitando deixam de ser p0_bypass; FU19.1/FU19.2 (modo Hotmart aberto) não passam por esse ramo"
+     },
+     {
+      "test_pattern": "vitrine fechada + links diretos autorizados",
+      "assertion_pattern": "[FU20.3]",
+      "justification": "sem a autorização, kits aceitando com vendas fechadas deixam de ser p0_bypass (mesma regra de FU10.9)"
      }
     ]
    },
@@ -228,6 +242,11 @@
       "test_pattern": "modo Hotmart: 5 kits aceitando",
       "assertion_pattern": "[FU19.12]",
       "justification": "o P0 do Conteúdo Pronto no modo Hotmart (p0_subscription_bypass) também passa a proven=true pela mesma linha mutada; FU19.11 (selling_hotmart) segue true"
+     },
+     {
+      "test_pattern": "vitrine fechada + links diretos autorizados",
+      "assertion_pattern": "[FU20.15]",
+      "justification": "o inventário que aceita estado não-saudável como prova passa a provar o kit autorizado fora do ar"
      }
     ]
    },
@@ -496,6 +515,36 @@
       "test_pattern": "modo Hotmart: 5 kits aceitando",
       "assertion_pattern": "[FU19.19]",
       "why": "sem hotmartOpen o esperado vira closed e o foreign_checkout dos kits diverge; FU19.18 (texto) segue certo"
+     }
+    ],
+    "secondary": []
+   },
+   "D1 oferta fora da autorização direta não é P0": {
+    "primary": [
+     {
+      "test_pattern": "vitrine fechada + links diretos autorizados",
+      "assertion_pattern": "[FU20.6]",
+      "why": "sem o retorno P0, o Conteúdo Pronto aceitando com os 5 kits autorizados cai em selling_direct_authorized (FU20.6 espera p0_bypass)"
+     }
+    ],
+    "secondary": []
+   },
+   "D2 autorização direta sem conferência da lista fechada": {
+    "primary": [
+     {
+      "test_pattern": "vitrine fechada + links diretos autorizados",
+      "assertion_pattern": "[FU20.14]",
+      "why": "sem a conferência, [\"conteudo-pronto\"] vira autorização e o Conteúdo Pronto aceitando passa a selling_direct_authorized em vez de p0_bypass"
+     }
+    ],
+    "secondary": []
+   },
+   "D3 inventário aceita kit autorizado fora do ar": {
+    "primary": [
+     {
+      "test_pattern": "vitrine fechada + links diretos autorizados",
+      "assertion_pattern": "[FU20.15]",
+      "why": "degraded_direct_authorized passa a proven=true"
      }
     ],
     "secondary": []
