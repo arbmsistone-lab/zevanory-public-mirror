@@ -1,0 +1,133 @@
+// C1 (29/11/2026): divulgação pelos links diretos autorizados da Hotmart com a vitrine e o checkout próprio fechados.
+// Contraprovas: fonte única (autorização canônica = verificador da P18), link exato, interruptor próprio fail-closed,
+// redirecionamento rastreado só para kit autorizado, publicadores (Bluesky e blog) e não regressão da P18.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { validDirectProducts, DIRECT_SLUGS, directCheckoutUrl, directClickUrl, isAuthorizedDirectLink, readDirectSwitch, directRecordOpen, DIRECT_SWITCH_KEY, cleanSrc } from "../worker/hotmart-direct.mjs";
+import { validateDirectAuthorization, checkLinkShape } from "../scripts/b0/p18-commercial.mjs";
+import { HOTMART_CHECKOUT, handleHotmartClick } from "../worker/sales-public-worker.mjs";
+import { productLink, generateNative, validateDraft } from "../worker/acquisition-engine.mjs";
+import { blogCtaUrl, validBlogCta, salesLockReasons } from "../worker/blog-quality-gate.mjs";
+
+const AUTH = JSON.parse(readFileSync(new URL("../data/p18-hotmart-direct-authorization.json", import.meta.url), "utf8"));
+const ALLOW = JSON.parse(readFileSync(new URL("../data/p18-commercial-allowlist.json", import.meta.url), "utf8"));
+const KITS = ["ia-na-pratica", "vendas-na-pratica", "lucro-e-caixa", "combo-ia-vendas", "negocio-completo"];
+
+test("C1.1 fonte única: o Worker aceita e recusa a autorização exatamente como o verificador da P18", () => {
+  assert.deepEqual([...DIRECT_SLUGS], KITS, "[C1.1.1] os 5 kits da autorização vigente");
+  validateDirectAuthorization(AUTH, ALLOW); // a P18 aceita o arquivo real
+  const cases = {
+    assinatura: (d) => d.products.push({ slug: "conteudo-pronto", hotmart_product_id: "8704905", checkout_code: "X107980075B", offer: "4ydutio7", price_cash_brl: "197,00" }),
+    oferta: (d) => { d.products[0].offer = "outra123"; },
+    codigo: (d) => { d.products[0].checkout_code = "Z107979716H"; },
+    produto: (d) => { d.products[0].hotmart_product_id = "1"; },
+    vazio: (d) => { d.products = []; },
+    escopo: (d) => { d.scope = "everything"; },
+    schema: (d) => { d.schema = "x"; },
+    sem_registro: (d) => { delete d.decision.record; },
+    repetido: (d) => { d.products[1].slug = d.products[0].slug; },
+    preco: (d) => { d.products[0].price_cash_brl = "97"; },
+  };
+  for (const [nome, f] of Object.entries(cases)) {
+    const d = structuredClone(AUTH); f(d);
+    assert.equal(validDirectProducts(d, ALLOW), null, "[C1.1.2] o Worker recusa: " + nome);
+    assert.throws(() => validateDirectAuthorization(d, ALLOW), undefined, "[C1.1.3] a P18 também recusa: " + nome);
+  }
+});
+
+test("C1.2 link direto exato: mesmo destino da página Hotmart do site e forma aceita pela lista fechada da P18", () => {
+  for (const slug of KITS) {
+    const u = directCheckoutUrl(slug, "bluesky_conteudo_20261129");
+    assert.equal(u.split("&src=")[0], HOTMART_CHECKOUT[slug], "[C1.2.1] base igual à tabela do site: " + slug);
+    assert.equal(checkLinkShape(u, ALLOW, { pageSlug: slug }).ok, true, "[C1.2.2] P18 aceita a forma: " + slug);
+    assert.ok(isAuthorizedDirectLink(u, slug), "[C1.2.3]");
+  }
+  assert.equal(directCheckoutUrl("conteudo-pronto"), null, "[C1.2.4] assinatura nunca vira link direto");
+  assert.equal(directCheckoutUrl("kit-inventado"), null, "[C1.2.5]");
+  assert.equal(cleanSrc("Blue Sky!<x>"), "blueskyx", "[C1.2.6] origem só [a-z0-9_-]");
+});
+
+test("C1.3 conferência de link publicado: só o caminho rastreado do MESMO kit ou o link direto canônico", () => {
+  const ok = directClickUrl("lucro-e-caixa", { source: "bluesky", campaign: "conteudo_20261129" });
+  assert.equal(ok, "https://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir?utm_source=bluesky&utm_medium=organic&utm_campaign=conteudo_20261129", "[C1.3.1]");
+  assert.ok(isAuthorizedDirectLink(ok, "lucro-e-caixa"), "[C1.3.2]");
+  const bad = {
+    outro_kit: [ok, "ia-na-pratica"],
+    pagina_fechada: ["https://vendas.zevanory.api.br/hotmart/lucro-e-caixa?utm_source=bluesky", "lucro-e-caixa"],
+    checkout_proprio: ["https://vendas.zevanory.api.br/comprar/ZEV-LCX-011", "lucro-e-caixa"],
+    outra_oferta: ["https://pay.hotmart.com/L107979973K?off=zzzz1111", "lucro-e-caixa"],
+    param_extra: ["https://pay.hotmart.com/L107979973K?off=ksb5di36&coupon=X", "lucro-e-caixa"],
+    host_falso: ["https://pay.hotmart.com.evil.example/L107979973K?off=ksb5di36", "lucro-e-caixa"],
+    http: ["http://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir", "lucro-e-caixa"],
+    assinatura: ["https://pay.hotmart.com/X107980075B?off=4ydutio7", "conteudo-pronto"],
+    utm_suja: ["https://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir?utm_source=<b>", "lucro-e-caixa"],
+  };
+  for (const [nome, [href, slug]] of Object.entries(bad)) assert.equal(isAuthorizedDirectLink(href, slug), false, "[C1.3.3] recusa: " + nome);
+});
+
+test("C1.4 interruptor próprio sales:direct:v1: aberto só com registro completo; qualquer falha = desligado", async () => {
+  const env = (raw) => ({ ZEVANORY_PRIVATE_ARTIFACTS: { get: async (k) => (k === DIRECT_SWITCH_KEY ? raw : null) } });
+  const rec = { open: true, at: "2026-11-29T18:00:00Z", by: "proprietário (Renan)", decision: "Ativo o C1 conforme a ordem de 29/11." };
+  assert.equal((await readDirectSwitch(env(JSON.stringify(rec)))).open, true, "[C1.4.1]");
+  assert.deepEqual((await readDirectSwitch(env(JSON.stringify(rec)))).products, KITS, "[C1.4.2]");
+  for (const [nome, raw] of Object.entries({ ausente: null, json_invalido: "{", fechado: JSON.stringify({ ...rec, open: false }), sem_data: JSON.stringify({ ...rec, at: "ontem" }), sem_autor: JSON.stringify({ ...rec, by: "" }), sem_decisao: JSON.stringify({ ...rec, decision: "" }), string_true: JSON.stringify({ ...rec, open: "true" }) }))
+    assert.equal((await readDirectSwitch(env(raw))).open, false, "[C1.4.3] desligado: " + nome);
+  assert.equal((await readDirectSwitch({ ZEVANORY_PRIVATE_ARTIFACTS: { get: async () => { throw new Error("kv"); } } })).open, false, "[C1.4.4] erro de KV = desligado");
+  assert.equal(directRecordOpen(null), false, "[C1.4.5]");
+});
+
+// Sales Worker com o núcleo falso: /api/sales/status, /api/sales/hotmart-status, /api/sales/direct-status e o funil.
+function salesEnv({ full = false, hotmartProducts = [], direct = null } = {}) {
+  const hits = [];
+  return { hits, env: { CORE: { fetch: async (u, init) => {
+    const url = String(u);
+    if (url.endsWith("/api/sales/status")) return new Response(JSON.stringify({ open: full }), { status: 200 });
+    if (url.endsWith("/api/sales/hotmart-status")) return new Response(JSON.stringify({ open: hotmartProducts.length > 0, products: hotmartProducts }), { status: 200 });
+    if (url.endsWith("/api/sales/direct-status")) return direct === "erro" ? new Response("x", { status: 500 }) : new Response(JSON.stringify(direct || { open: false, products: [] }), { status: 200 });
+    if (url.startsWith("https://funnel.internal/hit")) { hits.push(JSON.parse(init.body)); return new Response("{}"); }
+    return new Response("{}", { status: 404 });
+  } } } };
+}
+const req = (path, ua = "Mozilla/5.0 (iPhone) Safari", method = "GET") => new Request("https://vendas.zevanory.api.br" + path, { method, headers: { "user-agent": ua, "accept-language": "pt-BR", "cf-connecting-ip": "203.0.113." + Math.floor(Math.random() * 200) } });
+const ctx = () => { const p = []; return { waitUntil: (x) => p.push(x), done: () => Promise.all(p) }; };
+
+test("C1.5 redirecionamento rastreado /hotmart/<kit>/ir: conta o clique e vai ao link direto; fechado = página de pausa", async () => {
+  const on = { open: true, products: KITS };
+  const { env, hits } = salesEnv({ direct: on }); const c = ctx();
+  const r = await handleHotmartClick(req("/hotmart/lucro-e-caixa/ir?utm_source=bluesky&utm_medium=organic&utm_campaign=conteudo_20261129"), env, "lucro-e-caixa", c);
+  await c.done();
+  assert.equal(r.status, 302, "[C1.5.1]");
+  assert.equal(r.headers.get("location"), "https://pay.hotmart.com/L107979973K?off=ksb5di36&src=bluesky_conteudo_20261129", "[C1.5.2] link direto canônico com a origem da campanha");
+  assert.equal(hits.length, 1, "[C1.5.3] clique contado"); assert.equal(hits[0].metric, "hotmart_click", "[C1.5.4]"); assert.equal(hits[0].page, "lucro-e-caixa", "[C1.5.5]");
+  assert.equal(hits[0].src, "bluesky", "[C1.5.6]"); assert.equal(hits[0].camp, "conteudo_20261129", "[C1.5.7]");
+  assert.ok("asn" in hits[0] && "ua" in hits[0] && "al" in hits[0], "[C1.5.8] dados para o núcleo separar robô de pessoa");
+  for (const [nome, cfg] of Object.entries({ interruptor_fechado: { direct: { open: false, products: [] } }, status_erro: { direct: "erro" }, kit_fora_da_lista: { direct: { open: true, products: ["ia-na-pratica"] } }, vendas_completas_abertas: { full: true, direct: on } })) {
+    const s = salesEnv(cfg); const cc = ctx();
+    const rr = await handleHotmartClick(req("/hotmart/lucro-e-caixa/ir"), s.env, "lucro-e-caixa", cc); await cc.done();
+    assert.notEqual(rr.headers.get("location") || "", "https://pay.hotmart.com/L107979973K?off=ksb5di36&src=direto", "[C1.5.9] sem link direto: " + nome);
+    if (nome !== "vendas_completas_abertas") { assert.equal(rr.status, 200, "[C1.5.10] página de pausa: " + nome); assert.match(await rr.text(), /Vendas pausadas/, "[C1.5.11] " + nome); }
+  }
+  const cp = await handleHotmartClick(req("/hotmart/conteudo-pronto/ir"), salesEnv({ direct: { open: true, products: [...KITS, "conteudo-pronto"] } }).env, "conteudo-pronto", ctx());
+  assert.equal(cp.status, 404, "[C1.5.12] assinatura não tem rota de clique");
+});
+
+test("C1.6 Bluesky: com o C1 ativo o post leva o preço do kit e o caminho rastreado; sem ele, comportamento de vendas fechadas", () => {
+  const entry = { day: "2026-11-29", angle: Object.keys({ educacao: 1 })[0], niche: "salão", product: { sku: "ZEV-LCX-011", name: "Lucro & Caixa" }, theme_id: "t" };
+  let link;
+  try { link = productLink(entry, "bluesky", { salesOpen: false, hotmartOpen: true, direct: true }); } catch (e) { link = null; }
+  assert.equal(link, "https://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir?utm_source=bluesky&utm_medium=organic&utm_campaign=conteudo_20261129", "[C1.6.1]");
+  assert.equal(productLink(entry, "bluesky", { salesOpen: false, hotmartOpen: false }), "https://vendas.zevanory.api.br/lucro-e-caixa?utm_source=bluesky&utm_medium=organic&utm_campaign=conteudo_20261129", "[C1.6.2] C1 desligado = página do produto (fechada)");
+});
+
+test("C1.7 blog: CTA rastreado só com o C1 ativo; página /hotmart/<kit> recusada no modo direct; preço do kit liberado", () => {
+  const art = { product: "ZEV-LCX-011", day: "2026-11-29" };
+  const direct = { full: false, hotmart: false, direct: true };
+  assert.equal(blogCtaUrl(art, direct), "https://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir?utm_source=blog&utm_medium=organic&utm_campaign=blog_20261129", "[C1.7.1]");
+  assert.equal(validBlogCta(blogCtaUrl(art, direct), art, direct), true, "[C1.7.2]");
+  assert.equal(validBlogCta("https://vendas.zevanory.api.br/hotmart/lucro-e-caixa?utm_source=blog&utm_medium=organic&utm_campaign=blog_20261129", art, direct), false, "[C1.7.3]");
+  assert.equal(validBlogCta(blogCtaUrl(art, direct), art, { full: false, hotmart: false, direct: false }), false, "[C1.7.4] desligado não aceita /ir");
+  assert.match(blogCtaUrl(art, { full: false, hotmart: false, direct: false }), /\/material-gratuito\?/, "[C1.7.5] desligado = material gratuito");
+  assert.deepEqual(salesLockReasons({ ...art, title: "Caixa", description: "Lucro & Caixa por R$ 147", body: "Veja: https://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir?utm_source=blog" }, direct), [], "[C1.7.6] preço e caminho do kit passam");
+  assert.ok(salesLockReasons({ ...art, title: "x", description: "R$ 97 e https://vendas.zevanory.api.br/comprar/ZEV-IA-011", body: "" }, direct).length > 0, "[C1.7.7] outro preço e checkout próprio continuam barrados");
+});

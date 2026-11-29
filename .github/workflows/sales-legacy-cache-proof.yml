@@ -10,6 +10,7 @@ on:
     branches: [gh-pages]
     paths:
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "sales-public/**"
       - "scripts/build_sales_public.py"
       - "scripts/audit/sales-legacy-cache-proof.mjs"

@@ -23,6 +23,7 @@ import { NC017_SALES_WORKER_HUNKS, NC017_BASE_BLOB } from "./helpers/sales-worke
 import { reverseHotmartMode, HOTMART_MODE_WORKER_BLOB, HOTMART_MODE_BASE_BLOB } from "./helpers/sales-worker-hotmart-mode-hunks.mjs";
 import { reverseFunilClique, FUNIL_CLIQUE_WORKER_BLOB, FUNIL_CLIQUE_BASE_BLOB } from "./helpers/sales-worker-funil-clique-hunks.mjs";
 import { reverseD12, D12_PREVIOUS_WORKER_BLOB } from "./helpers/sales-worker-d12-hunks.mjs";
+import { reverseC1, C1_PREVIOUS_WORKER_BLOB } from "./helpers/sales-worker-c1-hunks.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PUB = join(ROOT, "sales-public");
@@ -36,7 +37,9 @@ const GH_PAGES_BLOB = "86c5337c33588b50012266698c9dd0d18300e237";
 // Hotmart é provado em tests/sales-hotmart-mode.test.mjs.
 // Funil (GPT-6, 15/11/2026): o Worker atual = Worker do modo Hotmart + hunks da rota de clique; revertidos primeiro.
 // D12 (19/11/2026): o Worker atual = Worker do funil + hunks do interruptor por produto; revertidos primeiro.
-const D12_SRC = readTextNormalized(join(ROOT, "worker/sales-public-worker.mjs"));
+// C1 (29/11/2026): o Worker atual = Worker do D12 + hunks dos links diretos autorizados; revertidos primeiro.
+const C1_SRC = readTextNormalized(join(ROOT, "worker/sales-public-worker.mjs"));
+const D12_SRC = reverseC1(C1_SRC);
 const FUNIL_CLIQUE_SRC = reverseD12(D12_SRC);
 const HOTMART_MODE_SRC = reverseFunilClique(FUNIL_CLIQUE_SRC);
 const CANDIDATE_SRC = reverseHotmartMode(HOTMART_MODE_SRC);
@@ -68,6 +71,7 @@ const gitBlob = (s) => { const b = Buffer.from(s, "utf8"); return createHash("sh
 
 async function loadWorkers() {
   // NC-017 first: reverse its exact hunks to get the Worker at 81d637e (pinned), then #914's two hunks.
+  assert.equal(gitBlob(D12_SRC),C1_PREVIOUS_WORKER_BLOB,"C1 reverse-applied file is the gh-pages Worker (e5a2f80e)");
   assert.equal(gitBlob(FUNIL_CLIQUE_SRC),D12_PREVIOUS_WORKER_BLOB,"D12 reverse-applied file is the gh-pages Worker");
   assert.equal(gitBlob(FUNIL_CLIQUE_SRC),FUNIL_CLIQUE_WORKER_BLOB,"funil-clique candidate blob hash pinned");
   assert.equal(FUNIL_CLIQUE_BASE_BLOB,HOTMART_MODE_WORKER_BLOB,"funil-clique hunks start from the Hotmart-mode Worker");

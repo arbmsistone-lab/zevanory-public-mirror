@@ -7,6 +7,7 @@ on:
       - "worker/sales-control.mjs"
       - "tests/sales-control.test.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "tests/funnel.test.mjs"
       - "worker/lead-magnet.mjs"
       - "tests/lead-magnet.test.mjs"

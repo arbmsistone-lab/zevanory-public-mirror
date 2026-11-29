@@ -8,7 +8,8 @@ import { creativeAutopublishPaused } from "./creative-autonomy.mjs";
 import { montarRelatorioDiario } from "./relatorio-diario.mjs";
 import { CLOSED_LABEL } from "./politica-unica.mjs";
 import { priceBySku } from "./product-prices.mjs";
-import { contentSalesOpen, salesLockViolations, hotmartKitsOpen, hotmartKit, hotmartLockViolations } from "./sales-lock-content.mjs";
+import { contentSalesOpen, salesLockViolations, hotmartKitsOpen, hotmartKit, hotmartLockViolations, directLinksOpen } from "./sales-lock-content.mjs";
+import { DIRECT_SLUGS, isAuthorizedDirectLink } from "./hotmart-direct.mjs";
 export const ACQUISITION_STATE_PREFIX="zpc:acquisition:daily:";
 export const ACQUISITION_CALENDAR_KEY="zpc:acquisition:calendar:v1";
 // trigger (Plano Mestre §6, auditoria do #1021): quem disparou runAcquisitionEngine, no 4º argumento {trigger}. Só o cron
@@ -58,12 +59,16 @@ export function planCalendar(now=new Date(),days=30){
 export const PRODUCT_PAGES=Object.freeze({"ZEV-IA-011":"ia-na-pratica","ZEV-VEN-011":"vendas-na-pratica","ZEV-LCX-011":"lucro-e-caixa","ZEV-CMB-011":"combo-ia-vendas","ZEV-NGC-011":"negocio-completo"});
 // Modo Hotmart (interruptor completo fechado, sales:hotmart:v1 aberto): o link vai ao caminho de compra do kit pela
 // Hotmart no site de vendas (/hotmart/<slug>), nunca ao checkout próprio /comprar/.
-export function productLink(entry,channel,{salesOpen=false,hotmartOpen=false}={}){
+export function productLink(entry,channel,{salesOpen=false,hotmartOpen=false,direct=false}={}){
  if(!["blog","telegram","bluesky"].includes(channel))throw new Error("channel_not_enabled");
  const page=PRODUCT_PAGES[entry?.product?.sku];
  if(!page)throw new Error("product_page_unknown");
  const hm=salesOpen!==true&&hotmartOpen===true&&hotmartKit(entry.product.sku)!=null;
- const u=new URL("https://vendas.zevanory.api.br/"+(hm?"hotmart/"+page:(salesOpen===true?"comprar/"+entry.product.sku:page)));
+ // C1 (29/11/2026): vitrine fechada + kit na autorização comercial canônica => caminho rastreado /hotmart/<kit>/ir, que conta o
+ // clique e redireciona ao link direto da Hotmart (worker/hotmart-direct.mjs). Kit fora da autorização nunca vira link direto.
+ const dir=hm&&direct===true&&DIRECT_SLUGS.includes(page);
+ if(direct===true&&hm&&!dir)throw new Error("direct_kit_not_authorized");
+ const u=new URL("https://vendas.zevanory.api.br/"+(hm?"hotmart/"+page+(dir?"/ir":""):(salesOpen===true?"comprar/"+entry.product.sku:page)));
  u.searchParams.set("utm_source",channel);u.searchParams.set("utm_medium","organic");u.searchParams.set("utm_campaign","conteudo_"+entry.day.replaceAll("-",""));
  return u.toString();
 }
@@ -129,7 +134,7 @@ export function textVariant(day){
  const n=dayOrdinal(day)-dayOrdinal(CALENDAR_EPOCH);
  return {tip:mod(n,DAILY_TIPS.length),hook:mod(Math.floor(n/25),4),cta:mod(n,CTAS.length)};
 }
-export function generateNative(entry,channel,{salesOpen=false,hotmartOpen=false}={}){
+export function generateNative(entry,channel,{salesOpen=false,hotmartOpen=false,direct=false}={}){
  const open=salesOpen===true;
  // Modo Hotmart: o kit leva o preço da tabela (R$ <preço>) no lugar do aviso de vendas fechadas.
  const kit=!open&&hotmartOpen===true?hotmartKit(entry?.product?.sku):null;
@@ -140,7 +145,7 @@ export function generateNative(entry,channel,{salesOpen=false,hotmartOpen=false}
  const prefix=entry.product.name+(kit?" (R$ "+kit.price+")":(open?"":" ("+CLOSED_LABEL+")"));
  const value=prefix+": "+tip;
  const cta=CTAS[variant.cta];
- const link=productLink(entry,channel,{salesOpen:open,hotmartOpen:kit!=null});
+ const link=productLink(entry,channel,{salesOpen:open,hotmartOpen:kit!=null,direct:kit!=null&&direct===true});
  if(channel==="telegram")return {channel,hook,value,cta,link,text:hook+"\n\n"+value+"\n\n"+cta+": "+link+"\n#ZEVANORY #Negocios"};
  if(channel==="bluesky"){
   // Limite de 300 grafemas: só a dica é encurtada, por palavra inteira e com reticências; nome, aviso e preço ficam.
@@ -159,14 +164,16 @@ export function textSimilarity(a,b){
  const grams=s=>{const t=tokens(s);return new Set(t.slice(0,-2).map((_,i)=>t.slice(i,i+3).join(" ")));};
  const x=grams(a),y=grams(b);return [...x].filter(k=>y.has(k)).length/(new Set([...x,...y]).size||1);
 }
-export function validateDraft({draft,entry,priorPosts=[],linkHttpStatus=200,salesOpen=false,hotmartOpen=false}={}){
+export function validateDraft({draft,entry,priorPosts=[],linkHttpStatus=200,salesOpen=false,hotmartOpen=false,direct=false}={}){
  const reasons=[],open=salesOpen===true;
  const kit=!open&&hotmartOpen===true?hotmartKit(entry?.product?.sku):null;
  const forbidden=/\b(?:lucro garantido|renda garantida|faturamento garantido|ganhe dinheiro|resultado garantido|depoimento real|cliente comprovou)\b/i;
  if(forbidden.test(draft?.text||""))reasons.push("claims");
  if(!draft?.text||!draft.text.includes(entry?.product?.name))reasons.push("product_identity");
- const link=productLink(entry,draft?.channel,{salesOpen:open,hotmartOpen:kit!=null});
- if(draft.link!==link||!draft.text.includes(link))reasons.push("utm_or_sku");
+ let link;try{link=productLink(entry,draft?.channel,{salesOpen:open,hotmartOpen:kit!=null,direct:kit!=null&&direct===true});}catch{link=null;reasons.push("direct_kit_not_authorized");}
+ if(link&&(draft.link!==link||!draft.text.includes(link)))reasons.push("utm_or_sku");
+ // C1: o link precisa casar com a autorização comercial canônica (mesmo kit, só o caminho rastreado ou o link direto).
+ if(kit&&direct===true&&!isAuthorizedDirectLink(String(draft?.link||""),hotmartKit(entry?.product?.sku)?.slug))reasons.push("direct_link_not_authorized");
  // Vendas fechadas (ou trava ilegível): sem preço, sem /comprar, sem Hotmart/checkout, sem chamada de compra,
  // e o texto avisa que as vendas estão fechadas.
  // Modo Hotmart: só o preço exato e o caminho /hotmart/<slug> DESTE kit passam; o preço é obrigatório.
@@ -202,6 +209,8 @@ export async function verifyProductLink(url){
  if(m)return CATALOG_SKUS.includes(m[1])?200:0;
  const h=/^\/hotmart\/([a-z-]+)$/.exec(u.pathname);
  if(h)return Object.values(PRODUCT_PAGES).includes(h[1])?200:0;
+ const ir=/^\/hotmart\/([a-z-]+)\/ir$/.exec(u.pathname);
+ if(ir)return DIRECT_SLUGS.includes(ir[1])&&isAuthorizedDirectLink(u.toString(),ir[1])?200:0;
  return Object.values(PRODUCT_PAGES).includes(u.pathname.slice(1))?200:0;
 }
 const MAX_DAILY_ATTEMPTS=3;
@@ -210,7 +219,7 @@ const MAX_DAILY_ATTEMPTS=3;
 // Telegram, which has no idempotency key. Bluesky reuses a deterministic record
 // key and adopts an existing record, so it can safely retry either way.
 const definitiveFailure=message=>/^(bluesky_http_4\d\d|bluesky_session_invalid|bluesky_receipt_mismatch|telegram_http_4\d\d|provider_http_4\d\d|bluesky_product_link_invalid|bluesky_link_too_long|bluesky_grapheme_limit|telegram_credentials_missing|brand_[a-z0-9_]+)$/.test(String(message||""))&&!/_(408|429)$/.test(String(message||""));
-async function publishChannel({channel,entry,env,now,kv,fetchImpl,past=[],salesOpen=false,hotmartOpen=false,trigger="manual"}){
+async function publishChannel({channel,entry,env,now,kv,fetchImpl,past=[],salesOpen=false,hotmartOpen=false,direct=false,trigger="manual"}){
  const key=ACQUISITION_STATE_PREFIX+entry.day+":"+channel;
  const read=await readAcquisitionKv(kv,key,receiptShape);
  if(!read.ok)return {channel,day:entry.day,status:"erro",code:"receipt_unreadable"};
@@ -234,9 +243,9 @@ async function publishChannel({channel,entry,env,now,kv,fetchImpl,past=[],salesO
   }
  }
  const open=salesOpen===true;
- const draft=generateNative(entry,channel,{salesOpen:open,hotmartOpen:hotmartOpen===true});
+ const draft=generateNative(entry,channel,{salesOpen:open,hotmartOpen:hotmartOpen===true,direct:direct===true});
  const linkHttpStatus=await verifyProductLink(draft.link);
- const gate=validateDraft({draft,entry,priorPosts:past,linkHttpStatus,salesOpen:open,hotmartOpen:hotmartOpen===true});
+ const gate=validateDraft({draft,entry,priorPosts:past,linkHttpStatus,salesOpen:open,hotmartOpen:hotmartOpen===true,direct:direct===true});
  if(!gate.ok){return {channel,day:entry.day,status:"erro",code:gate.reasons.join(","),gate};}
  const reservation={channel,day:entry.day,status:"pending",trigger,startedAt:now.toISOString(),theme_id:entry.theme_id,attempts:attempts+1};
  await kv.put(key,JSON.stringify(reservation),{expirationTtl:45*86400});
@@ -311,7 +320,12 @@ export async function runAcquisitionEngine(env={},now=new Date(),fetchImpl=fetch
  const salesOpen=await contentSalesOpen(env);
  // Modo Hotmart (sales:hotmart:v1 via readHotmartSwitch; erro = fechado): só vale com o interruptor completo fechado.
  // A pausa criativa acima continua valendo antes de qualquer publicação.
- const hotmartOpen=!salesOpen&&await hotmartKitsOpen(env);
+ const hotmartSite=!salesOpen&&await hotmartKitsOpen(env);
+ // C1 (29/11/2026): com as duas travas do site fechadas E o interruptor próprio sales:direct:v1 aberto, os kits da
+ // autorização canônica são divulgados pelo link direto da Hotmart (via /hotmart/<kit>/ir). Interruptor fechado ou
+ // autorização inválida => comportamento de vendas fechadas (lista de espera).
+ const direct=!salesOpen&&!hotmartSite&&DIRECT_SLUGS.length>0&&await directLinksOpen(env);
+ const hotmartOpen=hotmartSite||direct;
  const outcomes=[];
  if(hour>=PEAK_HOURS.blog){
   try{
@@ -350,7 +364,7 @@ export async function runAcquisitionEngine(env={},now=new Date(),fetchImpl=fetch
     continue;
    }
    const archive=historyRead.value??[];
-   const result=await publishChannel({channel,entry,env,now,kv,fetchImpl,past:archive,salesOpen,hotmartOpen,trigger});
+   const result=await publishChannel({channel,entry,env,now,kv,fetchImpl,past:archive,salesOpen,hotmartOpen,direct,trigger});
    if(historyRebuilt)result.history_rebuilt=true;
    outcomes.push(result);
    if(channel==="bluesky"&&result.status==="erro")await recordBlueskyFailure(kv,day,now,{motivo:result.code,similaridade:result.gate?.similarity_max});

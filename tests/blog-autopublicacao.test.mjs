@@ -101,6 +101,12 @@ test("modo Hotmart: CTA /hotmart/<kit do artigo> com UTM; outro kit e checkout p
   const other = cta.replace("/hotmart/" + kitSlug, "/hotmart/" + (kitSlug === "lucro-e-caixa" ? "ia-na-pratica" : "lucro-e-caixa"));
   assert.deepEqual(blogQualityGate({ article: good, rubric: RUBRIC_OK, ctaUrl: other, mode: hm }).reasons, ["cta_invalido"]);
   assert.match(blogCtaUrl(good, { full: true, hotmart: true }), /\/material-gratuito\?/);
+  // C1: modo direto (vitrine e modo Hotmart do site fechados, interruptor sales:direct:v1 aberto) => caminho rastreado /ir.
+  const dm = { full: false, hotmart: false, direct: true };
+  const dcta = blogCtaUrl(good, dm);
+  assert.equal(dcta, `https://vendas.zevanory.api.br/hotmart/${kitSlug}/ir?utm_source=blog&utm_medium=organic&utm_campaign=blog_20261012`);
+  assert.deepEqual(blogQualityGate({ article: good, rubric: RUBRIC_OK, ctaUrl: dcta, mode: dm }).reasons, []);
+  assert.deepEqual(blogQualityGate({ article: good, rubric: RUBRIC_OK, ctaUrl: cta, mode: dm }).reasons, ["cta_invalido"], "c1: página pausada no lugar do /ir");
   // Ponta a ponta com o interruptor Hotmart real (autorização do dono no KV falso).
   fresh();
   const x = fake({ "sales:hotmart:v1": JSON.stringify({ enabled: true, channel: "hotmart", products: ["combo-ia-vendas","ia-na-pratica","lucro-e-caixa","negocio-completo","vendas-na-pratica"], authorization: "LIBERAR VENDAS", by: "owner-test", at: new Date(Date.now() - 60_000).toISOString(), ref: "teste/blog" }) });

@@ -32,6 +32,7 @@ on:
       - "worker/brand-email.mjs"
       - "worker/support-knowledge.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "data/politica-unica.json"
       - "termos/index.html"
       - "conteudo-pronto/**"

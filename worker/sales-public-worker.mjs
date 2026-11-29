@@ -1,5 +1,6 @@
 import { CONTACT_HTML, CONTACT_LABEL, DELIVERY_72H, DELIVERY_TEXT, RESUMO_OFERTA, RULE_7D, RULE_LINE, contactHref, waitlistHref } from "./politica-unica.mjs";
 import {cpSalesEnabled,isCpPublicRoute,cpClosedResponse,isMpPhase1CheckoutEnabled} from "./nc015-sales-scope.mjs";
+import { DIRECT_SLUGS, directCheckoutUrl } from "./hotmart-direct.mjs";
 // Contato humano nas páginas do Worker vem de contato_publico (e-mail enquanto o WhatsApp não opera).
 const retired=new Set(["/arbm-sist","/arbm-sist/","/arbm-sist.html","/zevanory-one","/zevanory-one/","/zevanory-one.html","/arbm-one","/arbm-one/","/arbm-one.html"]);
 const htmlRoutes=new Set(["material-gratuito","checklist-15-minutos","solucoes","quem-criou","zevanory-sales","arbm-contador-saloes","ia-na-pratica","vendas-na-pratica","lucro-e-caixa","combo-ia-vendas","negocio-completo","zevanory-cfo","termos","privacidade","reembolso","afiliados","conteudo-pronto","kit-afiliado","ia-por-ramo","ia-para-salao-de-beleza","ia-para-barbearia","ia-para-restaurante-e-lanchonete","ia-para-loja-de-roupas","ia-para-mercadinho","ia-para-oficina-mecanica","ia-para-clinica-e-consultorio","ia-para-academia","ia-para-pet-shop","ia-para-contabilidade","ia-para-imobiliaria","ia-para-deposito-de-bebidas","ferramentas","calculadora-preco-de-venda","calculadora-margem-de-lucro","calculadora-ponto-de-equilibrio","ia-para-padaria","ia-para-pizzaria","ia-para-hamburgueria","ia-para-acaiteria","ia-para-confeitaria","ia-para-farmacia","ia-para-otica","ia-para-papelaria","ia-para-materiais-de-construcao","ia-para-assistencia-tecnica-de-celular","ia-para-autoescola","ia-para-escola-de-idiomas","ia-para-clinica-odontologica","ia-para-psicologo","ia-para-nutricionista","ia-para-fisioterapia","ia-para-estetica","ia-para-manicure","ia-para-lava-jato","ia-para-eletricista-e-encanador","ia-para-fotografo","ia-para-arquitetura-e-design-de-interiores","ia-para-advocacia","ia-para-agencia-de-viagens","ia-para-floricultura","ia-para-marmitaria","ia-para-pousada","ia-para-distribuidora-de-gas-e-agua","calculadora-fluxo-de-caixa","calculadora-preco-hora-servico","calculadora-taxa-maquininha","calculadora-cmv","mensagem-para-cliente-que-sumiu","como-cobrar-cliente-pelo-whatsapp","como-mandar-orcamento-pelo-whatsapp"]);
@@ -268,10 +269,27 @@ export const HOTMART_NAMES=Object.freeze({"ia-na-pratica":"IA na Prática","vend
 export const clickHref=(slug,src)=>"/hotmart/"+slug+"/ir?utm_source="+encodeURIComponent(src||"direto");
 // Clique para o checkout: mede (sem bloquear) e redireciona à oferta Hotmart cadastrada do produto, com a origem
 // preservada. Falha de medição nunca impede o checkout; vendas pausadas mostram a mesma página de pausa.
+// C1: leitura pública /api/sales/direct-status (sales:direct:v1 + travas do site fechadas; erro = fechado).
+async function directOpenFor(env,slug){try{const st=await env.CORE.fetch("https://zevanory.api.br/api/sales/direct-status");if(!st.ok)return false;const v=await st.json();return v?.open===true&&Array.isArray(v.products)&&v.products.includes(slug)}catch{return false}}
 export async function handleHotmartClick(request,env,slug,ctx){
   if(!Object.prototype.hasOwnProperty.call(HOTMART_CHECKOUT,slug))return infoPage(404,"Produto não encontrado","<p>Esse produto não existe.</p>");
   const aberto=await purchaseOpen(env,slug);  // mesmo interruptor da página da oferta, por produto (fail-closed)
-  if(!aberto)return infoPage(200,"Vendas pausadas",SALES_PAUSED_HTML(HOTMART_NAMES[slug]||"produto",slug));
+  if(!aberto){
+    // C1 (29/11/2026): vitrine e checkout próprio FECHADOS, mas os kits da autorização comercial canônica vendem pelo
+    // link direto da Hotmart. Só este redirecionamento rastreado existe; a página /hotmart/<kit> continua pausada.
+    // Requer as duas travas do site fechadas (vendas completas e modo Hotmart) e o kit na autorização validada.
+    if(DIRECT_SLUGS.includes(slug)&&!(await salesOpen(env))&&(await directOpenFor(env,slug))){
+      const {src,camp}=attribution(request,new URL(request.url));
+      const target=directCheckoutUrl(slug,camp?(src+"_"+camp).slice(0,40):src);
+      if(target){
+        const ip=request.headers.get("cf-connecting-ip")||"";
+        let limited=false;try{limited=await overLimit(env,"ir:"+ip)}catch{}
+        if(!limited){try{countView(request,env,ctx,slug,"hotmart_click",{via:"direct"})}catch{}}  // abuso: não conta, mas não barra quem compra
+        return new Response(null,{status:302,headers:applySecurityHeaders(new Headers({location:target,"cache-control":"no-store","x-robots-tag":"noindex, nofollow","referrer-policy":"no-referrer"}))});
+      }
+    }
+    return infoPage(200,"Vendas pausadas",SALES_PAUSED_HTML(HOTMART_NAMES[slug]||"produto",slug));
+  }
   const {src}=attribution(request,new URL(request.url));
   try{countView(request,env,ctx,slug,"hotmart_click")}catch{}
   const checkout=HOTMART_CHECKOUT[slug]+"&src="+src;

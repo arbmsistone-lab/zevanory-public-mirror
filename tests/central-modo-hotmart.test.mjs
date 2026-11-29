@@ -40,7 +40,7 @@ test("helper: purchaseOpenFor = interruptor completo OU (modo Hotmart E um dos 5
   for (const k of ["ZEV-IA-011", "ZEV-VEN-011", "ZEV-LCX-011", "ZEV-CMB-011", "ZEV-NGC-011", ...HOTMART_KIT_SLUGS]) assert.equal(await purchaseOpenFor(hm, k), true, k);
   assert.deepEqual([hotmartKit("ZEV-LCX-011").price, hotmartKit("combo-ia-vendas").price, hotmartKit("ZEV-NGC-011").price], [147, 157, 247]);
   assert.equal(await purchaseOpenFor(hm, "conteudo-pronto"), false, "assinatura segue o interruptor completo");
-  assert.deepEqual(await readPurchaseMode(hm), { full: false, hotmart: true });
+  assert.deepEqual(await readPurchaseMode(hm), { full: false, hotmart: true, direct: false });
   // O interruptor completo continua fechado: /api/sales/status responde open=false; /api/sales/hotmart-status, open=true.
   const st = await (await handleSalesControl(new Request("https://zevanory.api.br/api/sales/status"), hm)).json();
   const hs = await (await handleSalesControl(new Request("https://zevanory.api.br/api/sales/hotmart-status"), hm)).json();

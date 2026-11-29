@@ -10,6 +10,7 @@ on:
     paths:
       - "worker/funnel.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "worker/lead-magnet.mjs"
       - "scripts/audit/funnel-counting.mjs"
       - "scripts/audit/command-center-snapshot.mjs"

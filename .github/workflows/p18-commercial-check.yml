@@ -28,6 +28,7 @@ on:
       - "data/p18-hotmart-direct-authorization.json"
       - "data/products.json"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "sales-public/**"
       - "tests/p18-commercial.test.mjs"
       - "tests/fixtures/p18-commercial/**"
