@@ -80,7 +80,9 @@ test("C1.4 interruptor próprio sales:direct:v1: aberto só com registro complet
 // Sales Worker com o núcleo falso: /api/sales/status, /api/sales/hotmart-status, /api/sales/direct-status e o funil.
 function salesEnv({ full = false, hotmartProducts = [], direct = null } = {}) {
   const hits = [];
-  return { hits, env: { CORE: { fetch: async (u, init) => {
+  // ASSETS falso: serve os arquivos reais de sales-public/ (404 para o resto), como o binding de produção.
+  const ASSETS = { fetch: async (r) => { const pth = new URL(r.url).pathname; try { return new Response(readFileSync(new URL("../sales-public" + pth, import.meta.url)), { status: 200, headers: { "content-type": pth.endsWith(".html") ? "text/html; charset=utf-8" : "application/octet-stream" } }); } catch { return new Response("not found", { status: 404 }); } } };
+  return { hits, env: { ASSETS, CORE: { fetch: async (u, init) => {
     const url = String(u);
     if (url.endsWith("/api/sales/status")) return new Response(JSON.stringify({ open: full }), { status: 200 });
     if (url.endsWith("/api/sales/hotmart-status")) return new Response(JSON.stringify({ open: hotmartProducts.length > 0, products: hotmartProducts }), { status: 200 });
@@ -164,4 +166,64 @@ test("C1.8 lead rastreado: páginas de kit levam ao cadastro com ?produto=; o ki
   const bot = await post({ email: "robo2@example.com", consentimento: "sim" }, "curl/8.5");
   assert.equal(bot.status, 403, "[C1.8.11] automação recusada");
   assert.equal(sent.length, 1, "[C1.8.12] honeypot e robô não chegam ao núcleo");
+});
+
+test("C1.9 destino inviolável: nenhum parâmetro, caminho ou cabeçalho externo muda o link direto; kit = produto = oferta", async () => {
+  const { default: worker } = await import("../worker/sales-public-worker.mjs");
+  const on = { open: true, products: KITS };
+  const ALLOW_P = Object.fromEntries(ALLOW.products.filter((p) => p.kind === "kit").map((p) => [p.slug, p]));
+  const CANON = /^https:\/\/pay\.hotmart\.com\/([A-Z0-9]+)\?off=([a-z0-9]+)&src=([a-z0-9_-]{1,40})$/;
+  const attacks = ["", "?url=https://evil.example", "?redirect=https%3A%2F%2Fevil.example", "?next=//evil.example", "?off=hackoff&checkout=X1",
+    "?src=https://evil.example", "?utm_source=https://evil.example&utm_campaign=%0d%0aLocation:%20https://evil.example",
+    "?utm_source=bluesky&utm_campaign=" + "a".repeat(300), "?utm_source=..%2F..%2Fevil", "?hotmart=Y107979937I&off=8mg88sdd", "#frag"];
+  let n = 0;
+  for (const kit of KITS) for (const q of attacks) {
+    const { env } = salesEnv({ direct: on }); const c = ctx();
+    const r = await worker.fetch(new Request("https://vendas.zevanory.api.br/hotmart/" + kit + "/ir" + q, { headers: { "user-agent": "Mozilla/5.0 (iPhone) Safari", host: "evil.example", referer: "https://evil.example/x", "x-forwarded-host": "evil.example" } }), env, c);
+    await c.done();
+    assert.equal(r.status, 302, `[C1.9.1] ${kit}${q}`);
+    const m = String(r.headers.get("location")).match(CANON);
+    assert.ok(m, `[C1.9.2] destino fora da forma canônica: ${kit}${q} -> ${r.headers.get("location")}`);
+    assert.equal(m[1], ALLOW_P[kit].checkout_code, `[C1.9.3] produto do próprio kit: ${kit}${q}`);
+    assert.equal(m[2], ALLOW_P[kit].offer, `[C1.9.4] oferta do próprio kit: ${kit}${q}`);
+    assert.equal(r.headers.get("referrer-policy"), "no-referrer", "[C1.9.5]");
+    n++;
+  }
+  assert.equal(n, KITS.length * attacks.length);
+  // Caminhos fora da forma exata nunca redirecionam para a Hotmart.
+  for (const path of ["/hotmart/LUCRO-E-CAIXA/ir", "/hotmart/lucro-e-caixa/ir/x", "/hotmart/kit-inexistente/ir", "/hotmart/conteudo-pronto/ir", "/hotmart/lucro-e-caixa/../ia-na-pratica/ir", "/hotmart/lucro-e-caixa%2Fir", "//evil.example/hotmart/lucro-e-caixa/ir", "/ir"]) {
+    const { env } = salesEnv({ direct: on }); const c = ctx();
+    const r = await worker.fetch(new Request("https://vendas.zevanory.api.br" + path, { headers: { "user-agent": "Mozilla/5.0 (iPhone) Safari" } }), env, c);
+    await c.done();
+    const loc = r.headers.get("location") || "";
+    const normalized = new URL("https://vendas.zevanory.api.br" + path).pathname; // como o Request normaliza
+    if (/^\/hotmart\/(ia-na-pratica|vendas-na-pratica|lucro-e-caixa|combo-ia-vendas|negocio-completo)\/ir\/?$/.test(normalized)) {
+      // A URL normalizada pelo próprio Request é um caminho válido de outro kit: o destino é o do kit normalizado.
+      assert.match(loc, CANON, "[C1.9.6] " + path); continue;
+    }
+    assert.doesNotMatch(loc, /hotmart\.com|evil/, `[C1.9.7] ${path} -> ${r.status} ${loc}`);
+  }
+});
+
+test("C1.10 interruptor C1 desligado (ou vendas completas abertas) bloqueia todo acesso comercial intermediado, nos 5 kits", async () => {
+  const { default: worker } = await import("../worker/sales-public-worker.mjs");
+  const cases = { desligado: { direct: { open: false, products: [] } }, ausente: {}, erro_status: { direct: "erro" }, lista_vazia: { direct: { open: true, products: [] } }, vendas_completas_abertas: { full: true, direct: { open: true, products: KITS } } };
+  for (const [nome, cfg] of Object.entries(cases)) for (const kit of KITS) {
+    const s = salesEnv(cfg); const c = ctx();
+    const r = await worker.fetch(req("/hotmart/" + kit + "/ir?utm_source=bluesky"), s.env, c); await c.done();
+    assert.doesNotMatch(r.headers.get("location") || "", /pay\.hotmart\.com/, `[C1.10.1] ${nome}/${kit}`);
+    assert.equal(s.hits.filter((h) => h.metric === "hotmart_click").length, 0, `[C1.10.2] nenhum clique comercial contado: ${nome}/${kit}`);
+    if (nome !== "vendas_completas_abertas") assert.match(await r.text(), /Vendas pausadas/, `[C1.10.3] ${nome}/${kit}`);
+  }
+  // Núcleo: o estado efetivo exige o interruptor aberto E as duas travas do site fechadas.
+  const { directModeActive } = await import("../worker/hotmart-direct.mjs");
+  assert.equal(directModeActive({ full: false, hotmart: false, switchOpen: true }), true, "[C1.10.4]");
+  for (const st of [{ full: true, hotmart: false, switchOpen: true }, { full: false, hotmart: true, switchOpen: true }, { full: false, hotmart: false, switchOpen: false }, { full: false, hotmart: false }]) assert.equal(directModeActive(st), false, "[C1.10.5] " + JSON.stringify(st));
+  // Vitrine e checkout próprio continuam fechados com o C1 ligado: /comprar e a página /hotmart/<kit> não vendem.
+  for (const path of ["/comprar/ZEV-LCX-011", "/hotmart/lucro-e-caixa"]) {
+    const s = salesEnv({ direct: { open: true, products: KITS } }); const c = ctx();
+    const r = await worker.fetch(req(path), s.env, c); await c.done();
+    assert.doesNotMatch(r.headers.get("location") || "", /pay\.hotmart\.com|mercadopago/, "[C1.10.6] " + path);
+    assert.doesNotMatch(await r.text(), /href="https:\/\/pay\.hotmart\.com/, "[C1.10.7] " + path);
+  }
 });

@@ -293,7 +293,9 @@ export async function handleHotmartClick(request,env,slug,ctx){
         const ip=request.headers.get("cf-connecting-ip")||"";
         let limited=false;try{limited=await overLimit(env,"ir:"+ip)}catch{}
         if(!limited){try{countView(request,env,ctx,slug,"hotmart_click",{via:"direct"})}catch{}}  // abuso: não conta, mas não barra quem compra
-        return new Response(null,{status:302,headers:applySecurityHeaders(new Headers({location:target,"cache-control":"no-store","x-robots-tag":"noindex, nofollow","referrer-policy":"no-referrer"}))});
+        const h=applySecurityHeaders(new Headers({location:target,"cache-control":"no-store","x-robots-tag":"noindex, nofollow"}));
+        h.set("referrer-policy","no-referrer"); // depois dos cabeçalhos padrão: a Hotmart não recebe caminho nem UTM do site
+        return new Response(null,{status:302,headers:h});
       }
     }
     return infoPage(200,"Vendas pausadas",SALES_PAUSED_HTML(HOTMART_NAMES[slug]||"produto",slug));

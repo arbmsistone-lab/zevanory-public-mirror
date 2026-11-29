@@ -16,14 +16,17 @@ import { hotmartKit, hotmartLockViolations, salesLockViolations } from "./sales-
 import { DIRECT_SLUGS } from "./hotmart-direct.mjs";
 // C1 (29/11/2026): modo "direct" (vitrine fechada, interruptor sales:direct:v1 aberto) usa o caminho rastreado
 // /hotmart/<kit>/ir, só para os kits da autorização comercial canônica.
-const ctaKit = (article, mode) => {
+// Os parâmetros kitOf/directSlugs existem só para a prova com fixture sintética (sexto produto fora da autorização);
+// a produção usa sempre hotmartKit e a lista validada DIRECT_SLUGS.
+export const ctaKitFor = (article, mode, { kitOf = hotmartKit, directSlugs = DIRECT_SLUGS } = {}) => {
   if (mode?.full === true) return null;
-  const kit = hotmartKit(article?.product);
+  const kit = kitOf(article?.product);
   if (!kit) return null;
   if (mode?.hotmart === true) return { ...kit, path: "/hotmart/" + kit.slug };
-  if (mode?.direct === true && DIRECT_SLUGS.includes(kit.slug)) return { ...kit, path: "/hotmart/" + kit.slug + "/ir" };
+  if (mode?.direct === true && directSlugs.includes(kit.slug)) return { ...kit, path: "/hotmart/" + kit.slug + "/ir" };
   return null;
 };
+const ctaKit = (article, mode) => ctaKitFor(article, mode);
 import FONTES from "../data/fontes-permitidas.json" with { type: "json" };
 
 export const BLOG_GATE_VERSION = "blog-gate/v1";

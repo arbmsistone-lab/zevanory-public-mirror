@@ -261,6 +261,11 @@ test("H: modo Hotmart (interruptor completo fechado + sales:hotmart:v1) => 5 kit
     assert.equal(validateDraft({ draft: dd, entry: e, hotmartOpen: true, direct: true }).ok, true, "c1: rascunho direto válido");
     const tampered = { ...dd, link: dd.link.replace("/ia-na-pratica/ir", "/lucro-e-caixa/ir") };
     assert.ok(validateDraft({ draft: tampered, entry: e, hotmartOpen: true, direct: true }).reasons.includes("direct_link_not_authorized"), "c1: link adulterado recusado");
+    // Fixture SINTÉTICA: sexto produto com página e kit, fora da lista autorizada => erro, nunca link direto.
+    const sx = { ...e, product: { ...e.product, sku: "ZEV-SXT-999" } };
+    const inj = { pages: { "ZEV-SXT-999": "kit-sintetico-sexto" }, kitOf: (sku) => (sku === "ZEV-SXT-999" ? { slug: "kit-sintetico-sexto" } : null), directSlugs: ["ia-na-pratica"] };
+    assert.throws(() => productLink(sx, "bluesky", { hotmartOpen: true, direct: true }, inj), /direct_kit_not_authorized/, "c1 sintético: sexto produto recusado");
+    assert.match(productLink(sx, "bluesky", { hotmartOpen: true, direct: true }, { ...inj, directSlugs: ["kit-sintetico-sexto"] }), /\/hotmart\/kit-sintetico-sexto\/ir\?/, "c1 sintético: controle positivo");
   }
   // A pausa da autopublicação criativa continua valendo no modo Hotmart.
   const paused = await runEngine("hotmart_paused");

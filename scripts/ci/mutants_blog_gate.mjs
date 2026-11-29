@@ -32,9 +32,9 @@ const MUTANTS = [
   ["BG11_hotmart_com_modo_fechado", G, [[GATE, '  if (mode?.hotmart === true) return { ...kit, path: "/hotmart/" + kit.slug };', '  return { ...kit, path: "/hotmart/" + kit.slug };']]],
   ["BG12_trava_de_vendas_ignorada", G, [[GATE, '  if (salesLockReasons(article, mode).length) reasons.push("trava_de_vendas");\n', ""]]],
   ["BG13_cta_checkout_proprio", BOM, [[GATE, '(kit ? kit.path : "/material-gratuito")', '(kit ? kit.path : "/comprar/" + article.product)']]],
-  // BG38 (remover a conferência DIRECT_SLUGS em ctaKit) foi descartado como mutante EQUIVALENTE: com a autorização
-  // canônica atual, os 5 kits de hotmartKit são exatamente os 5 de DIRECT_SLUGS. A paridade autorização x lista fechada é
-  // provada em tests/hotmart-direct.test.mjs (C1.1), e o kit fora da autorização é provado no motor (direct_kit_not_authorized).
+  // BG38 reavaliado (contra-auditoria da rodada 2): morto por fixture SINTÉTICA com um sexto produto fora da autorização
+  // (os produtos reais não mudam). Antes era equivalente com os dados reais.
+  ["BG38_c1_kit_fora_da_autorizacao", HM, [[GATE, '  if (mode?.direct === true && directSlugs.includes(kit.slug)) return', '  if (mode?.direct === true) return']]],
   ["BG39_c1_pagina_fechada_no_lugar_do_ir", HM, [[GATE, 'path: "/hotmart/" + kit.slug + "/ir" };', 'path: "/hotmart/" + kit.slug };']]],
   ["BG14_teto_semanal_removido", AG, [[MCA, '  if(!weekDays.includes(day)&&weekDays.length>=BLOG_WEEKLY_CAP)return reject(["teto_semanal"],{week});\n', ""]]],
   ["BG15_teto_nao_idempotente", AG, [[MCA, "if(!weekDays.includes(day)&&weekDays.length>=BLOG_WEEKLY_CAP)", "if(weekDays.length>=BLOG_WEEKLY_CAP)"]]],

@@ -59,14 +59,15 @@ export function planCalendar(now=new Date(),days=30){
 export const PRODUCT_PAGES=Object.freeze({"ZEV-IA-011":"ia-na-pratica","ZEV-VEN-011":"vendas-na-pratica","ZEV-LCX-011":"lucro-e-caixa","ZEV-CMB-011":"combo-ia-vendas","ZEV-NGC-011":"negocio-completo"});
 // Modo Hotmart (interruptor completo fechado, sales:hotmart:v1 aberto): o link vai ao caminho de compra do kit pela
 // Hotmart no site de vendas (/hotmart/<slug>), nunca ao checkout próprio /comprar/.
-export function productLink(entry,channel,{salesOpen=false,hotmartOpen=false,direct=false}={}){
+// pages/kitOf/directSlugs: injeção só para a prova com fixture sintética (sexto produto); a produção usa os padrões.
+export function productLink(entry,channel,{salesOpen=false,hotmartOpen=false,direct=false}={},{pages=PRODUCT_PAGES,kitOf=hotmartKit,directSlugs=DIRECT_SLUGS}={}){
  if(!["blog","telegram","bluesky"].includes(channel))throw new Error("channel_not_enabled");
- const page=PRODUCT_PAGES[entry?.product?.sku];
+ const page=pages[entry?.product?.sku];
  if(!page)throw new Error("product_page_unknown");
- const hm=salesOpen!==true&&hotmartOpen===true&&hotmartKit(entry.product.sku)!=null;
+ const hm=salesOpen!==true&&hotmartOpen===true&&kitOf(entry.product.sku)!=null;
  // C1 (29/11/2026): vitrine fechada + kit na autorização comercial canônica => caminho rastreado /hotmart/<kit>/ir, que conta o
  // clique e redireciona ao link direto da Hotmart (worker/hotmart-direct.mjs). Kit fora da autorização nunca vira link direto.
- const dir=hm&&direct===true&&DIRECT_SLUGS.includes(page);
+ const dir=hm&&direct===true&&directSlugs.includes(page);
  if(direct===true&&hm&&!dir)throw new Error("direct_kit_not_authorized");
  const u=new URL("https://vendas.zevanory.api.br/"+(hm?"hotmart/"+page+(dir?"/ir":""):(salesOpen===true?"comprar/"+entry.product.sku:page)));
  u.searchParams.set("utm_source",channel);u.searchParams.set("utm_medium","organic");u.searchParams.set("utm_campaign","conteudo_"+entry.day.replaceAll("-",""));

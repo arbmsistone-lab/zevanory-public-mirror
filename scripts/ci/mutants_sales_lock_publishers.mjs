@@ -45,6 +45,7 @@ const MUTANTS = [
   ["SLP22_engine_ignores_hotmart_mode", H, [[ACQ, " const hotmartSite=!salesOpen&&await hotmartKitsOpen(env);", " const hotmartSite=false;"]]],
   ["SLP23_hotmart_link_to_own_checkout", H, [[ACQ, '(hm?"hotmart/"+page+(dir?"/ir":""):', '(hm?"comprar/"+entry.product.sku:']]],
   ["SLP35_c1_ignora_interruptor", H, [[ACQ, " const direct=!salesOpen&&!hotmartSite&&DIRECT_SLUGS.length>0&&await directLinksOpen(env);", " const direct=!salesOpen&&!hotmartSite&&DIRECT_SLUGS.length>0;"]]],
+  ["SLP37_c1_kit_fora_da_autorizacao_vira_link_direto", H, [[ACQ, " const dir=hm&&direct===true&&directSlugs.includes(page);", " const dir=hm&&direct===true;"]]],
   ["SLP36_c1_link_nao_conferido", H, [[ACQ, 'if(kit&&direct===true&&!isAuthorizedDirectLink(String(draft?.link||""),hotmartKit(entry?.product?.sku)?.slug))reasons.push("direct_link_not_authorized");', '']]],
   ["SLP24_hotmart_price_not_required", H, [[ACQ, '  if(!String(draft?.text||"").includes("R$ "+kit.price))reasons.push("hotmart_price_missing");\n', ""]]],
   ["SLP25_hotmart_filter_removed", H, [[ACQ, '  for(const v of hotmartLockViolations(String(draft?.text||"")+"\\n"+String(draft?.link||""),kit.sku))reasons.push("hotmart_"+v);\n', ""]]],
