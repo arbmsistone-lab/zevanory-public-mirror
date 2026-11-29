@@ -221,7 +221,7 @@ def render_doc(raw):
     if notes:
         lines += ["## Primeira execução estrita", ""] + [f"- {n}" for n in notes] + [""]
     head = ["| mutant | change | primary | justification | counter-proof |", "|---|---|---|---|---|"]
-    for suite, title in (("unit", "Suíte unitária (`tests/funnel-counting.test.mjs`, 22 testes)"),
+    for suite, title in (("unit", "Suíte unitária (`tests/funnel-counting.test.mjs`, 23 testes)"),
                          ("pg", "Suíte PostgreSQL 16 real (`tests/integration/funnel-own-sales-postgres.test.mjs`, 4 testes)")):
         sec = raw[suite]
         lines += [f"## {title} — {len(sec['mutants'])} mutantes", ""] + head

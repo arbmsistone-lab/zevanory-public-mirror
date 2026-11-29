@@ -60,7 +60,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Regras de contagem (unitário, 22 testes, classificador compartilhado)
+      - name: Regras de contagem (unitário, 23 testes, classificador compartilhado)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -68,7 +68,7 @@ jobs:
           node --version
           rc=0; node --test --test-reporter=tap --test-reporter-destination=stdout tests/funnel-counting.test.mjs < /dev/null > u.txt || rc=$?
           cat u.txt
-          python3 scripts/ci/mutant_classifier.py classify --baseline --baseline-total 22 --rc "$rc" --tap u.txt --expected '{}' | tee ub.json
+          python3 scripts/ci/mutant_classifier.py classify --baseline --baseline-total 23 --rc "$rc" --tap u.txt --expected '{}' | tee ub.json
       - name: PostgreSQL real com o esquema de produção (4 testes)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -132,7 +132,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Unitário (22 testes, Node 24, classificador compartilhado)
+      - name: Unitário (23 testes, Node 24, classificador compartilhado)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           PYTHONIOENCODING: utf-8
@@ -141,11 +141,11 @@ jobs:
           node --version | grep -q '^v24\.'
           rc=0; node --test --test-reporter=tap --test-reporter-destination=stdout tests/funnel-counting.test.mjs < /dev/null > u.txt || rc=$?
           cat u.txt
-          python scripts/ci/mutant_classifier.py classify --baseline --baseline-total 22 --rc "$rc" --tap u.txt --expected '{}'
+          python scripts/ci/mutant_classifier.py classify --baseline --baseline-total 23 --rc "$rc" --tap u.txt --expected '{}'
           # Same file through the spec-style summary ("ℹ skipped 0"), the Windows/Node 24 form that broke the old grep.
           sed -E 's/^# (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) /ℹ \1 /' u.txt > u_spec.txt
           grep -q "^ℹ skipped 0" u_spec.txt
-          python scripts/ci/mutant_classifier.py classify --baseline --baseline-total 22 --rc "$rc" --tap u_spec.txt --expected '{}'
+          python scripts/ci/mutant_classifier.py classify --baseline --baseline-total 23 --rc "$rc" --tap u_spec.txt --expected '{}'
       - name: Contraprovas do runner (Node 24)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
