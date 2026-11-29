@@ -254,6 +254,11 @@ const MIN_DAYS_BEFORE = { 1: 2, 2: 5, 3: 3, 4: 4 };
 // porque roda isolado nos gates do P09). Conteúdo Pronto nunca é oferta da sequência.
 const HOTMART_KIT_SLUGS = Object.freeze(["ia-na-pratica", "vendas-na-pratica", "lucro-e-caixa", "combo-ia-vendas", "negocio-completo"]);
 export const NURTURE_OFFER_SLUGS = Object.freeze([...new Set([...Object.values(OFFERS).map((o) => o.slug), "negocio-completo"])]);
+// Orçamento do Workers Free (50 subrequisições externas por invocação; cada consulta ao banco e cada envio contam).
+// Pior caso por execução: esquema 3 + teto de consentimento 1 + ofertas retidas 1 + lote 1 + retenção diária 4 = 10
+// fixas, e no máximo 3 por lead (reserva, envio e liberação se o envio falhar). 10 + 3 x 12 = 46 <= 50. O restante
+// fica para a execução seguinte (ordem por nurture_at, ninguém fica para trás).
+export const NURTURE_BATCH = 12;
 export async function runLeadNurture(env, { sqlFactory, salesOpen: fullSwitchOpen = false, hotmartOpen = false, now = Date.now() } = {}) {
   // salesOpen (aqui) = compra possível para as ofertas da sequência: interruptor completo OU modo Hotmart dos 5 kits.
   const salesOpen = fullSwitchOpen === true || (hotmartOpen === true && NURTURE_OFFER_SLUGS.every((slug) => HOTMART_KIT_SLUGS.includes(slug)));
@@ -276,7 +281,7 @@ export async function runLeadNurture(env, { sqlFactory, salesOpen: fullSwitchOpe
   }
   // With sales closed only the tips (steps 0/1) enter the batch, so held offers never starve them.
   const due = await sql.query(`select email, name, nurture_step, nurture_at, consent_version, subject_ref from zevanory_leads
-      where status='confirmed' and nurture_step < $1 and (nurture_step < 2 or $2::boolean) and nurture_at < now() - interval '2 days' order by nurture_at asc limit 50`, [NURTURE_DONE, salesOpen === true]);
+      where status='confirmed' and nurture_step < $1 and (nurture_step < 2 or $2::boolean) and nurture_at < now() - interval '2 days' order by nurture_at asc limit $3`, [NURTURE_DONE, salesOpen === true, NURTURE_BATCH]);
   const out = { ok: true, checked: due.length, sent: 0, held: heldNow, ...(expiredHeld ? { expired_held: expiredHeld } : {}) };
   for (const lead of due) {
     const step = Number(lead.nurture_step);
