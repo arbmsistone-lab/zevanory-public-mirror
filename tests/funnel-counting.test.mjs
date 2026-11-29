@@ -346,3 +346,30 @@ test("modo Hotmart: 5 kits aceitando com o interruptor completo fechado é o nor
   assert.ok(!snap.recommendations.some((r) => /^P0|Caminho de compra diverge/.test(r.title)), "[FU19.20]");
   assert.equal(snap.operations.hotmartSwitch, true, "[FU19.21]");
 });
+
+test("vitrine fechada + links diretos autorizados (decisão de 25/11, F09): só os kits da autorização podem aceitar; o resto é P0", async () => {
+  const accept = (slug) => ({ slug, http: 200, finalHost: "pay.hotmart.com", finalPath: "/X", offerMarker: true });
+  const shut = (slug) => ({ slug, http: 200, finalHost: "pay.hotmart.com", finalPath: "/error", errorCode: "049", offerMarker: false });
+  const KITS = ["ia-na-pratica", "vendas-na-pratica", "lucro-e-caixa", "combo-ia-vendas", "negocio-completo"];
+  const real = [...KITS.map(accept), shut("conteudo-pronto")];
+  const ok = hotmartLockState(real, false, false, KITS);
+  assert.equal(ok.state, "selling_direct_authorized", "[FU20.1]"); assert.equal(ok.severity, null, "[FU20.2]");
+  assert.equal(hotmartLockState(real, false, false).state, "p0_bypass", "[FU20.3] sem a autorização, kits aceitando com vendas fechadas seguem P0");
+  assert.equal(hotmartLockState(real, false, false, []).state, "p0_bypass", "[FU20.4] autorização vazia não libera nada");
+  assert.equal(hotmartLockState(real, false, false, ["kit-inventado"]).state, "p0_bypass", "[FU20.5] autorização fora da lista fechada é ignorada");
+  const leak = hotmartLockState([...KITS.map(accept), accept("conteudo-pronto")], false, false, KITS);
+  assert.equal(leak.state, "p0_bypass", "[FU20.6] Conteúdo Pronto aceitando = P0"); assert.deepEqual(leak.leaking, ["conteudo-pronto"], "[FU20.7]");
+  const partial = hotmartLockState([...KITS.map(accept), shut("conteudo-pronto")], false, false, KITS.slice(0, 4));
+  assert.equal(partial.state, "p0_bypass", "[FU20.8] kit aceitando sem estar na autorização = P0");
+  const deg = hotmartLockState([...KITS.slice(1).map(accept), shut("ia-na-pratica"), shut("conteudo-pronto")], false, false, KITS);
+  assert.equal(deg.state, "degraded_direct_authorized", "[FU20.9]");
+  assert.equal(hotmartLockState(KITS.map(shut), false, false, KITS).state, "closed", "[FU20.10] tudo fechado continua coerente");
+  const inv = (ctx) => evaluateInventory({ processes: [{ id: "x", eligible: true, state: "autonomous", evidence: { type: "hotmart" } }] }, ctx, now).processes[0];
+  assert.equal(inv({ hotmart: real, salesOpen: false, hotmartOpen: false, directAuthorized: KITS }).proven, true, "[FU20.11]");
+  assert.equal(inv({ hotmart: real, salesOpen: false, hotmartOpen: false }).failed, true, "[FU20.12] sem autorização no contexto o inventário acusa P0");
+  const degInv = inv({ hotmart: [...KITS.slice(1).map(accept), shut("ia-na-pratica"), shut("conteudo-pronto")], salesOpen: false, hotmartOpen: false, directAuthorized: KITS });
+  assert.equal(degInv.failed, true, "[FU20.13]"); assert.equal(degInv.proven, false, "[FU20.15] kit autorizado fora do ar nunca prova");
+  // Autorização que cita algo fora dos 5 kits (ex.: a assinatura) é inválida inteira: nada é liberado.
+  const cpOnly = hotmartLockState([...KITS.map(shut), accept("conteudo-pronto")], false, false, ["conteudo-pronto"]);
+  assert.equal(cpOnly.state, "p0_bypass", "[FU20.14] assinatura nunca vira autorização direta");
+});
