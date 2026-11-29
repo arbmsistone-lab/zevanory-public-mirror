@@ -1,0 +1,65 @@
+{
+  "schema": "zevanory.p12.live-slo.v1",
+  "release_sha": "cd0be93718027a9fcdf1fb56e588bab3a84cb21e",
+  "sample_count": 6,
+  "availability": 1.0,
+  "p95_latency_ms": 898.6,
+  "slo": {
+    "availability_min": 0.999,
+    "p95_latency_ms_max": 5000
+  },
+  "correlation": {
+    "x_request_id_echo": "PASS"
+  },
+  "metrics": [
+    {
+      "path": "/api/live",
+      "attempt": 1,
+      "status": 200,
+      "latency_ms": 101.57,
+      "request_id": "p12-6adcf0d22f284b2cbb85f23383d8e007",
+      "echo_request_id": "p12-6adcf0d22f284b2cbb85f23383d8e007"
+    },
+    {
+      "path": "/api/live",
+      "attempt": 2,
+      "status": 200,
+      "latency_ms": 242.05,
+      "request_id": "p12-8e1a06c4f158474ba644bb00eadd2f9a",
+      "echo_request_id": "p12-8e1a06c4f158474ba644bb00eadd2f9a"
+    },
+    {
+      "path": "/api/live",
+      "attempt": 3,
+      "status": 200,
+      "latency_ms": 89.62,
+      "request_id": "p12-26518e7d38ce44558ca9ea98fe4d8753",
+      "echo_request_id": "p12-26518e7d38ce44558ca9ea98fe4d8753"
+    },
+    {
+      "path": "/api/health",
+      "attempt": 1,
+      "status": 200,
+      "latency_ms": 958.87,
+      "request_id": "p12-448d1aa524eb49cd82893c9556edd831",
+      "echo_request_id": "p12-448d1aa524eb49cd82893c9556edd831"
+    },
+    {
+      "path": "/api/health",
+      "attempt": 2,
+      "status": 200,
+      "latency_ms": 898.6,
+      "request_id": "p12-29d7103177c44610b3dedc7dac0a9764",
+      "echo_request_id": "p12-29d7103177c44610b3dedc7dac0a9764"
+    },
+    {
+      "path": "/api/health",
+      "attempt": 3,
+      "status": 200,
+      "latency_ms": 398.04,
+      "request_id": "p12-fc18fec066ec4082ad013cd68b44c371",
+      "echo_request_id": "p12-fc18fec066ec4082ad013cd68b44c371"
+    }
+  ],
+  "verdict": "PASS"
+}
