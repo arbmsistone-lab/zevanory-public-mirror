@@ -33,6 +33,8 @@ const waPayload = (extra = "") => JSON.stringify({ object: "whatsapp_business_ac
 // ---------- spies ----------
 const external = [];
 let realFetch, server, compat, bundle;
+let port = 0;
+const BASE = () => "http://127.0.0.1:" + port;
 const brokerSpy = { calls: 0, async fetch() { this.calls++; return Response.json({ broker: true, identity_verified: true, phone_number_id: "1300972319774588" }); } };
 const kvStore = new Map();
 const kv = {
@@ -65,12 +67,23 @@ async function call(path, init = {}) {
 before(async () => {
   register("./t4_sim/hooks.mjs", import.meta.url);
   const originalCreateServer = http.createServer;
-  http.createServer = function (...args) { server = originalCreateServer.apply(this, args); return server; };
+  // Porta EFÊMERA (como tests/helpers/operator-token-probe.mjs): o Worker local pede 8788 fixa, o que colidia
+  // (EADDRINUSE) com qualquer outro processo de teste usando 8788 ao mesmo tempo. A porta real fica em `port`.
+  http.createServer = function (...args) {
+    server = originalCreateServer.apply(this, args);
+    const listen = server.listen.bind(server);
+    server.listen = (...a) => { const cb = a.find((x) => typeof x === "function"); return listen(0, "127.0.0.1", () => { port = server.address().port; cb?.(); }); };
+    return server;
+  };
   realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const u = new URL(url);
-    if (u.hostname === "127.0.0.1") return realFetch(input, init);
+    if (u.hostname === "127.0.0.1") {
+      // O Worker local chama 127.0.0.1:8788 (endereço fixo do bundle): redireciona para a porta efêmera real.
+      if (u.port === "8788") { u.port = String(port); return realFetch(new Request(u.href, typeof input === "object" && "url" in input ? input : undefined), init); }
+      return realFetch(input, init);
+    }
     external.push(u.href);
     return new Response(JSON.stringify({ error: "blocked_in_test" }), { status: 503, headers: { "content-type": "application/json" } });
   };
@@ -89,7 +102,7 @@ before(async () => {
   Object.assign(process.env, REENABLE);
   compat = (await import("../worker/cloudflare-worker.compat.mjs")).default;
   bundle = await import("../worker/cloudflare-worker.recovered.mjs");
-  for (let i = 0; i < 50; i++) { try { await realFetch("http://127.0.0.1:8788/api/health"); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  for (let i = 0; i < 50; i++) { try { await realFetch(BASE() + "/api/health"); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 });
 after(() => { globalThis.fetch = realFetch; server?.close(); server?.closeAllConnections?.(); });
 
@@ -212,15 +225,15 @@ test("bundle layer (node handler): WhatsApp delivery acked without processing; b
   staleIsolateGlobals(); brokerSpy.calls = 0; external.length = 0;
   globalThis.__ZEVANORY_PRIVATE_KV__ = kv;
   const keys = new Set(kvStore.keys());
-  const direct = await realFetch("http://127.0.0.1:8788/api/webhooks?provider=meta", { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body: waPayload() });
+  const direct = await realFetch(BASE() + "/api/webhooks?provider=meta", { method: "POST", headers: { "content-type": "application/json", connection: "close" }, body: waPayload() });
   assert.equal(direct.status, 200, "[WR-BHOOK-ACK] bundle WhatsApp ack");
   assert.equal(direct.headers.get("x-zevanory-ack-layer"), null, "bundle layer acknowledges on its own");
   assert.deepEqual(await direct.json(), { accepted: true, processed: false, stored: false, reason: "meta_account_permanently_disabled" });
   staleIsolateGlobals();
-  const social = await realFetch("http://127.0.0.1:8788/api/webhooks?provider=meta", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=bad", connection: "close" }, body: JSON.stringify({ object: "page", entry: [] }) });
+  const social = await realFetch(BASE() + "/api/webhooks?provider=meta", { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=bad", connection: "close" }, body: JSON.stringify({ object: "page", entry: [] }) });
   assert.equal(social.status, 401, "bad signature on a non-WhatsApp delivery is still rejected");
   staleIsolateGlobals();
-  const verify = await realFetch("http://127.0.0.1:8788/api/webhooks?provider=meta&hub.mode=subscribe&hub.verify_token=stale-verify&hub.challenge=9", { headers: { connection: "close" } });
+  const verify = await realFetch(BASE() + "/api/webhooks?provider=meta&hub.mode=subscribe&hub.verify_token=stale-verify&hub.challenge=9", { headers: { connection: "close" } });
   assert.equal(verify.status, 403, "[WR-BHOOK-VERIFY] the retired runtime verify token is not accepted");
   assert.equal(brokerSpy.calls, 0, "[WR-BHOOK-BROKER] broker contacted for signature/token verification");
   assert.deepEqual(providerHits(), []);
