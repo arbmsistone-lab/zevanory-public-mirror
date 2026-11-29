@@ -397,6 +397,11 @@ test("P18C.D1: decisão de abertura direta válida, um para um com a lista fecha
   assert.throws(bad((d) => { d.scope = "everything"; }), /scope/, "[P18C.D1] escopo diferente");
   assert.throws(bad((d) => { delete d.decision.record; }), /decision/, "[P18C.D1] decisão sem registro");
   assert.throws(bad((d) => { d.products = []; }), /products/, "[P18C.D1] lista vazia");
+  assert.ok(Array.isArray(direct.decision.confirmations) && direct.decision.confirmations.some((x) => x.at === "2026-11-29T12:00:00Z"), "[P18C.D1] confirmação F09 registrada");
+  assert.throws(bad((d) => { d.decision.confirmations = []; }), /decision_confirmations/, "[P18C.D1] confirmações vazias");
+  assert.throws(bad((d) => { d.decision.confirmations[0].at = "2026-11-24T00:00:00Z"; }), /decision_confirmations/, "[P18C.D1] confirmação anterior à decisão");
+  assert.throws(bad((d) => { delete d.decision.confirmations[0].record; }), /decision_confirmations/, "[P18C.D1] confirmação sem registro");
+  assert.throws(bad((d) => { d.decision.confirmations[0].at = "29/11/2026"; }), /decision_confirmations/, "[P18C.D1] confirmação sem data ISO");
 });
 
 test("P18C.D2: preço à vista do checkout real ('Ou R$ 97,00 à vista') é lido; parcelas não contam", () => {

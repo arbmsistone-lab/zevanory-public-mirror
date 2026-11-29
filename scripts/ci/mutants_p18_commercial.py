@@ -86,6 +86,7 @@ M = {
     "K49 mesma oferta com dados diferentes aceita": (C, '  if (products.length > 1) return { state: "ambiguous", detail: "same_offer_different_data:" + products.length };\n', ""),
     "K50 parcelas contadas como preço à vista": (C, '.filter((x) => isObj(x) && x.number === 1);', '.filter((x) => isObj(x));'),
     "K51 GET simples ignorado no preço estruturado": (C, '["plain_get", plain?.body]', '["plain_get", undefined]'),
+    "K52 confirmações do proprietário não validadas": (C, "  if (d.decision.confirmations !== undefined) {", "  if (false) {"),
 }
 
 ALLOW_FILE = Path(os.environ.get("P18C_MUTANTS_ALLOW_FILE") or Path(__file__).with_name("mutants_p18_commercial_allow.json"))
