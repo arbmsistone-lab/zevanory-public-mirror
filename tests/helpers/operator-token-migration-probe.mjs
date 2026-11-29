@@ -69,6 +69,7 @@ export const VARIANTS = {
 const ROUTES = {
   backup_run: ["/api/internal/backup/run?part=0&parts=1", "POST", "x-backup-token", null],
   funnel_run: ["/api/internal/funnel/run", "POST", "x-backup-token", null],
+  nurture_run: ["/api/internal/nurture/run", "POST", "x-backup-token", null],
   voice_eval_run: ["/api/internal/voice-eval/run", "POST", "x-backup-token", null],
   audit_credential_identity: ["/api/internal/audit/credential-identity", "GET", "x-certification-e2e-token", null],
   telegram_proof: ["/api/internal/channels/telegram-proof", "POST", "x-certification-e2e-token", "{}"],

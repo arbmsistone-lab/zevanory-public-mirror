@@ -634,6 +634,29 @@ const wrapped = {
       return new Response(JSON.stringify(beat), { status: beat.tasks.funnel === "ok" ? 200 : 500, headers });
     }
 
+    if (url.pathname === "/api/internal/nurture/run") {
+      // Nutrição dos leads (dupla confirmação) na própria invocação: orçamento próprio de subrequisições.
+      const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+      if (String(request.method || "GET").toUpperCase() !== "POST") return new Response(JSON.stringify({ error: "method_not_allowed" }), { status: 405, headers });
+      if (!verifyOperatorToken(normalized, request.headers.get("x-backup-token"))) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers });
+      const beat = { at: new Date().toISOString(), source: "http", tasks: {} };
+      try {
+        resetSalesSwitchCache();
+        const salesOpenNow = applySalesSwitch(await readSalesSwitch(normalized).catch(() => null));
+        // Ofertas também no modo Hotmart (5 kits pela Hotmart, interruptor completo fechado; erro = fechado).
+        const hotmartOpenNow = !salesOpenNow && (await hotmartKitsOpen(normalized).catch(() => false));
+        const out = await runLeadNurture(normalized, { sqlFactory: whatsappProofDatabase, salesOpen: salesOpenNow, hotmartOpen: hotmartOpenNow });
+        beat.tasks.nurture = out?.ok !== false ? "ok" : "fail:" + String(out?.reason || "unknown").slice(0, 120);
+        beat.nurture = { checked: Number(out?.checked) || 0, sent: Number(out?.sent) || 0, held: Number(out?.held) || 0 };
+        console.info("lead_nurture", JSON.stringify(out));
+      } catch (error) {
+        beat.tasks.nurture = "fail:" + String(error instanceof Error ? error.message : error).replace(/postgres(ql)?:\/\/\S+/g, "[db]").slice(0, 120);
+        console.error("lead_nurture_failed", beat.tasks.nurture);
+      }
+      try { await putBeat(normalized.ZEVANORY_PRIVATE_ARTIFACTS, "zpc:cron:v1:nurture", beat); } catch {}
+      return new Response(JSON.stringify(beat), { status: beat.tasks.nurture === "ok" ? 200 : 500, headers });
+    }
+
     if (url.pathname === "/api/internal/voice-eval/run") {
       // End-to-end voice evaluation on the production models; returns and stores scores only.
       const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -904,9 +927,9 @@ wrapped.scheduled = async (controller, rawEnv, ctx) => {
   // "Too many subrequests by single Worker invocation" (Workers Free: 50 per invocation).
   tasks.push(runPaidDeliveryWatchdog(normalized).then((out) => { mark("delivery_watchdog", out?.ok !== false, out?.reason); console.info("paid_delivery_watchdog", JSON.stringify(out)); }).catch((error) => { mark("delivery_watchdog", false, error instanceof Error ? error.message : error); console.error("paid_delivery_watchdog_failed", error instanceof Error ? error.message : String(error)); }));
   tasks.push(runSupportEvalIfDue(normalized).then((out) => console.info("support_eval", JSON.stringify(out))).catch((error) => console.error("support_eval_failed", error instanceof Error ? error.message : String(error))));
-  // Nutrição: ofertas também no modo Hotmart (5 kits pela Hotmart, interruptor completo fechado; erro = fechado).
-  const nurtureHotmartOpen = !salesOpen && (await hotmartKitsOpen(normalized));
-  tasks.push(runLeadNurture(normalized, { sqlFactory: whatsappProofDatabase, salesOpen, hotmartOpen: nurtureHotmartOpen }).then((out) => { mark("nurture", out?.ok !== false, out?.reason); beat.nurture = { checked: Number(out?.checked) || 0, sent: Number(out?.sent) || 0, held: Number(out?.held) || 0 }; console.info("lead_nurture", JSON.stringify(out)); }).catch((error) => { mark("nurture", false, error instanceof Error ? error.message : error); console.error("lead_nurture_failed", error instanceof Error ? error.message : String(error)); }));
+  // Nutrição: roda na própria invocação HTTP (/api/internal/nurture/run, chamada pelo snapshot horário da central).
+  // Aqui ela falhava quase toda hora com "Too many subrequests by single Worker invocation" (Workers Free: 50 por
+  // invocação, divididas com prova financeira, pós-venda, vigias e retenções).
   tasks.push(runOwnerAlertDigest(normalized).then((out) => console.info("owner_alert_digest", JSON.stringify(out))).catch((error) => console.error("owner_alert_digest_failed", error instanceof Error ? error.message : String(error))));
   tasks.push(runRefundWatchdog(normalized, Date.now(), { sqlFactory: whatsappProofDatabase }).then((out) => console.info("refund_watchdog", JSON.stringify(out))).catch((error) => console.error("refund_watchdog_failed", error instanceof Error ? error.message : String(error))));
   // Retenção do chat do site (30 dias / 180 dias após encerramento / contadores 2 dias): uma vez por dia, às 06 UTC.

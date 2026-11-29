@@ -66,6 +66,7 @@ export const VARIANTS = {
 const ROUTES = {
   backup_run: ["/api/internal/backup/run?part=0&parts=1", "POST", "x-backup-token", null],
   funnel_run: ["/api/internal/funnel/run", "POST", "x-backup-token", null],
+  nurture_run: ["/api/internal/nurture/run", "POST", "x-backup-token", null],
   voice_eval_run: ["/api/internal/voice-eval/run", "POST", "x-backup-token", null],
   certification_invite: ["/api/internal/certification/e2e/invite", "POST", "x-certification-e2e-token", "{}"],
   audit_credential_identity: ["/api/internal/audit/credential-identity", "GET", "x-certification-e2e-token", null],

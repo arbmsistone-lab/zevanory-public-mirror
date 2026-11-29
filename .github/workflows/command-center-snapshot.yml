@@ -50,6 +50,12 @@ jobs:
         run: |
           code=$(curl -sS -o /tmp/funnel.json -w '%{http_code}' -X POST -H "x-backup-token: $ZEVANORY_OPERATOR_TOKEN" --max-time 120 https://zevanory.api.br/api/internal/funnel/run || true)
           echo "::notice title=FUNNEL_RUN::http=$code $(head -c 300 /tmp/funnel.json 2>/dev/null)"
+      - name: Run the lead nurture in its own Worker invocation
+        env:
+          ZEVANORY_OPERATOR_TOKEN: ${{ secrets.ZEVANORY_OPERATOR_TOKEN || secrets.CERTIFICATION_E2E_TOKEN }}  # R9: nome novo; queda para o antigo só na transição
+        run: |
+          code=$(curl -sS -o /tmp/nurture.json -w '%{http_code}' -X POST -H "x-backup-token: $ZEVANORY_OPERATOR_TOKEN" --max-time 120 https://zevanory.api.br/api/internal/nurture/run || true)
+          echo "::notice title=NURTURE_RUN::http=$code $(head -c 300 /tmp/nurture.json 2>/dev/null)"
       - name: Build and store the snapshot
         env:
           KV_FORECAST_OUT: ${{ runner.temp }}/kv-forecast.json

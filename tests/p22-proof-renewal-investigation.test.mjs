@@ -83,7 +83,10 @@ test("hourly producer: 20 of 24 attempts, no gate, hourly DB and list, unverifie
 test("subrequest exhaustion is asserted against the heartbeat evidence, labels are honest", () => {
   // Evidence chain: nurture failure text goes into the hourly beat, putBeat stamps finishedAt,
   // the snapshot publishes serverCycle.at = finishedAt.
-  assert.match(hourly, /mark\("nurture", false, error instanceof Error \? error\.message : error\)/);
+  // Desde a correção da rodada 2 (29/11/2026) a nutrição roda na própria invocação; a falha vai ao batimento dela.
+  assert.match(worker, /beat\.tasks\.nurture = "fail:" \+ String\(error instanceof Error \? error\.message : error\)/);
+  assert.match(worker, /putBeat\(normalized\.ZEVANORY_PRIVATE_ARTIFACTS, "zpc:cron:v1:nurture", beat\)/);
+  assert.doesNotMatch(hourly, /runLeadNurture\(/, "a nutrição saiu do ciclo horário");
   assert.match(hourly, /putBeat\(normalized\.ZEVANORY_PRIVATE_ARTIFACTS, "zpc:cron:v1:hourly", beat\)/);
   assert.match(meter, /finishedAt: new Date\(now\)\.toISOString\(\)/);
   assert.match(snapshotScript, /serverCycle: cronBeat \? \{ at: cronBeat\.finishedAt/);
