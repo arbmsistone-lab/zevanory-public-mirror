@@ -27,7 +27,7 @@ on:
       - "tests/helpers/p09-lead-fakes.mjs"
       - "tests/nurture-invocacao-propria.test.mjs"
       - "worker/cloudflare-worker.compat.mjs"
-      - ".github/workflows/command-center-snapshot.yml"
+      - "worker/nurture-dispatch.mjs"
 
 permissions:
   contents: read

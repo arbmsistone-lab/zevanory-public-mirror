@@ -4,7 +4,8 @@
 // returning) é atômica como a linha do PostgreSQL. Nenhuma rede real: fetch global substituído e contado.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
+import { readTextNormalized } from "./helpers/text.mjs";
 import { runLeadNurture, NURTURE_BATCH, CONSENT_FOLLOWUPS } from "../worker/lead-magnet.mjs";
 const CONSENT_VERSION = Object.keys(CONSENT_FOLLOWUPS)[0];
 
@@ -89,16 +90,39 @@ test("N3 idempotência: envio que falha libera a reserva e o reenvio usa a MESMA
   assert.equal(net.mails().length, 4, "[N3.5] reexecução imediata não envia nada");
 });
 
-test("N4 invocação: a nutrição só roda na rota própria autenticada; o ciclo horário não a chama e o snapshot a dispara uma vez por hora", () => {
-  const w = readFileSync(new URL("../worker/cloudflare-worker.compat.mjs", import.meta.url), "utf8");
+test("N4 invocação própria (SELF): só o próprio Worker dispara; token do minuto; fora do ciclo horário; nada externo chama", async () => {
+  const { dispatchNurture, handleNurtureSelfRequest, nurtureMinuteToken, NURTURE_SELF_PATH, NURTURE_BEAT_KEY } = await import("../worker/nurture-dispatch.mjs");
+  const secret = "s".repeat(40), now = Date.parse("2026-11-29T18:00:30Z"), minute = Math.floor(now / 60000);
+  const beats = [];
+  const putBeat = async (_kv, k, b) => beats.push([k, b]);
+  let runs = 0;
+  const run = async () => { runs++; return { ok: true, checked: 2, sent: 1, held: 0 }; };
+  const env = { LEAD_PRIVACY_SECRET: secret };
+  const req = (headers, method = "POST") => new Request("https://zevanory.api.br" + NURTURE_SELF_PATH, { method, headers });
+  const good = { "x-nurture-token": await nurtureMinuteToken(secret, minute), "x-nurture-minute": String(minute) };
+  assert.equal((await handleNurtureSelfRequest(req(good, "GET"), env, { run, putBeat, nowMs: now })).status, 405, "[N4.1] só POST");
+  assert.equal((await handleNurtureSelfRequest(req({}), env, { run, putBeat, nowMs: now })).status, 401, "[N4.2] sem token");
+  assert.equal((await handleNurtureSelfRequest(req({ ...good, "x-nurture-token": "0".repeat(64) }), env, { run, putBeat, nowMs: now })).status, 401, "[N4.3] token errado");
+  const old = { "x-nurture-token": await nurtureMinuteToken(secret, minute - 2), "x-nurture-minute": String(minute - 2) };
+  assert.equal((await handleNurtureSelfRequest(req(old), env, { run, putBeat, nowMs: now })).status, 401, "[N4.4] token vencido (> 1 minuto)");
+  assert.equal((await handleNurtureSelfRequest(req(good), { LEAD_PRIVACY_SECRET: "curto" }, { run, putBeat, nowMs: now })).status, 401, "[N4.5] segredo ausente = recusa");
+  assert.equal(runs, 0, "[N4.6] nada rodou sem autenticação");
+  const ok = await handleNurtureSelfRequest(req(good), env, { run, putBeat, nowMs: now });
+  assert.equal(ok.status, 200, "[N4.7]"); assert.equal(runs, 1);
+  assert.deepEqual(beats.map(([k, b]) => [k, b.tasks.nurture, b.source]), [[NURTURE_BEAT_KEY, "ok", "self"]], "[N4.8] batimento próprio");
+  // Despacho: usa SELF com o token do minuto; sem SELF ou sem segredo falha registrada, sem rodar inline.
+  let seen = null;
+  const SELF = { fetch: async (r) => { seen = r; return handleNurtureSelfRequest(r, env, { run, putBeat, nowMs: now }); } };
+  const d = await dispatchNurture({ ...env, SELF }, { nowMs: now });
+  assert.equal(d.ok, true, "[N4.9]"); assert.equal(d.via, "self"); assert.equal(new URL(seen.url).pathname, NURTURE_SELF_PATH);
+  assert.deepEqual(await dispatchNurture(env, { nowMs: now }), { via: "none", ok: false, reason: "self_indisponivel" }, "[N4.10]");
+  assert.deepEqual(await dispatchNurture({ SELF }, { nowMs: now }), { via: "none", ok: false, reason: "lead_privacy_secret_ausente" }, "[N4.11]");
+  // Fonte: uma única chamada a runLeadNurture (na rota SELF); fora do ciclo horário; nenhum workflow chama a rota.
+  const w = readTextNormalized(new URL("../worker/cloudflare-worker.compat.mjs", import.meta.url));
   const hourly = w.slice(w.indexOf("let supportOverdue = false;"), w.indexOf("wrapped.email ="));
-  assert.equal((w.match(/runLeadNurture\(/g) || []).length, 1, "[N4.1] uma única chamada");
-  assert.doesNotMatch(hourly, /runLeadNurture\(/, "[N4.2] fora do ciclo horário");
-  const route = w.slice(w.indexOf('if (url.pathname === "/api/internal/nurture/run")'), w.indexOf('if (url.pathname === "/api/internal/voice-eval/run")'));
-  assert.match(route, /!== "POST"\) return new Response\(JSON\.stringify\(\{ error: "method_not_allowed" \}\), \{ status: 405/, "[N4.3] só POST");
-  assert.match(route, /if \(!verifyOperatorToken\(normalized, request\.headers\.get\("x-backup-token"\)\)\) return .*status: 401/, "[N4.4] token de operador");
-  assert.ok(route.indexOf("verifyOperatorToken") < route.indexOf("runLeadNurture"), "[N4.5] autentica antes de rodar");
-  const wf = readFileSync(new URL("../.github/workflows/command-center-snapshot.yml", import.meta.url), "utf8");
-  assert.equal((wf.match(/api\/internal\/nurture\/run/g) || []).length, 1, "[N4.6] uma chamada por execução do snapshot");
-  assert.match(wf, /^concurrency:/m, "[N4.7] o snapshot não roda sobreposto a si mesmo");
+  assert.equal((w.match(/runLeadNurture\(/g) || []).length, 1, "[N4.12] uma única chamada");
+  assert.doesNotMatch(hourly, /runLeadNurture\(/, "[N4.13] fora do ciclo horário");
+  assert.match(hourly, /dispatchNurture\(normalized\)/, "[N4.14] o ciclo horário só despacha");
+  assert.ok(w.indexOf("if(p===NURTURE_SELF_PATH)") < w.indexOf("applySalesSwitch(await readSalesSwitch(normalized));"), "[N4.15] rota antes de qualquer outra subrequisição");
+  for (const f of readdirSync(new URL("../.github/workflows/", import.meta.url))) assert.doesNotMatch(readTextNormalized(new URL("../.github/workflows/" + f, import.meta.url)), /api\/internal\/nurture/, "[N4.16] nenhum workflow dispara a nutrição: " + f);
 });

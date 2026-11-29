@@ -84,8 +84,10 @@ test("subrequest exhaustion is asserted against the heartbeat evidence, labels a
   // Evidence chain: nurture failure text goes into the hourly beat, putBeat stamps finishedAt,
   // the snapshot publishes serverCycle.at = finishedAt.
   // Desde a correção da rodada 2 (29/11/2026) a nutrição roda na própria invocação; a falha vai ao batimento dela.
-  assert.match(worker, /beat\.tasks\.nurture = "fail:" \+ String\(error instanceof Error \? error\.message : error\)/);
-  assert.match(worker, /putBeat\(normalized\.ZEVANORY_PRIVATE_ARTIFACTS, "zpc:cron:v1:nurture", beat\)/);
+  const nd = read("../worker/nurture-dispatch.mjs");
+  assert.match(nd, /beat\.tasks\.nurture = "fail:" \+ String\(error instanceof Error \? error\.message : error\)/);
+  assert.match(nd, /putBeat\?\.\(env\.ZEVANORY_PRIVATE_ARTIFACTS, NURTURE_BEAT_KEY, beat\)/);
+  assert.match(hourly, /mark\("nurture", out\.ok === true, out\.reason\)/, "a falha da nutrição continua no batimento horário");
   assert.doesNotMatch(hourly, /runLeadNurture\(/, "a nutrição saiu do ciclo horário");
   assert.match(hourly, /putBeat\(normalized\.ZEVANORY_PRIVATE_ARTIFACTS, "zpc:cron:v1:hourly", beat\)/);
   assert.match(meter, /finishedAt: new Date\(now\)\.toISOString\(\)/);
