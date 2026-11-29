@@ -183,16 +183,23 @@ def public_direct_open():
     return json.loads(request(ROOT + "/api/sales/direct-status"))
 
 
-def await_status(expected, reader=None):
-    # 11 GET reads at 0..50 s; bound < 60 s, account for the 10 s worker cache.
+def await_status(expected, reader=None, reads=11):
+    # Padrão: 11 GET reads at 0..50 s; bound < 60 s, account for the 10 s worker cache.
     reader = reader or public_sales_open
-    for n in range(11):
+    for n in range(reads):
         out = reader()
         if out.get("open") is expected:
             return True
-        if n < 10:
+        if n < reads - 1:
             time.sleep(5)
     return False
+
+
+# C1 (29/11/2026): a chave sales:direct:v1 pode NÃO EXISTIR antes da primeira ativação, e o Cloudflare KV guarda em cache
+# também a leitura de chave inexistente; a documentação diz que uma mudança pode levar "60 seconds or more" para ser vista
+# em outros locais. A 1ª ativação em produção (run 46317155549) reverteu por OPEN_DIRECT_NOT_OBSERVED_WITHIN_60_SECONDS.
+# Janela própria da C1: 31 leituras de 5 s = 150 s. A conferência e a reversão automática continuam iguais.
+DIRECT_READS = 31
 
 
 def main():
@@ -227,8 +234,8 @@ def main():
         record = {"open": True, "at": ISO(), "by": "proprietario", "decision": DIRECT_PHRASE + " " + ref, "ref": ref}
         kv_write(token, ns, record, key=DIRECT_KEY)
         try:
-            if not await_status(True, public_direct_open):
-                raise RuntimeError("OPEN_DIRECT_NOT_OBSERVED_WITHIN_60_SECONDS")
+            if not await_status(True, public_direct_open, reads=DIRECT_READS):
+                raise RuntimeError("OPEN_DIRECT_NOT_OBSERVED_WITHIN_150_SECONDS")
             if sorted(public_direct_open().get("products") or []) != DIRECT_SLUGS:
                 raise RuntimeError("OPEN_DIRECT_PRODUCTS_MISMATCH")
             if public_sales_open().get("open") is not False or public_hotmart_open().get("open") is not False:
@@ -342,7 +349,7 @@ def main():
         if not hotmart_closed:
             raise RuntimeError("CLOSE_HOTMART_STATUS_NOT_OBSERVED_WITHIN_60_SECONDS")
         try:
-            direct_closed = await_status(False, public_direct_open)
+            direct_closed = await_status(False, public_direct_open, reads=DIRECT_READS)
         except urllib.error.HTTPError as error:
             direct_closed = error.code == 404  # Worker anterior à C1: não há link direto para fechar
         if not direct_closed:

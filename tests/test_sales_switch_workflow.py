@@ -73,7 +73,7 @@ class SalesSwitchWorkflowTests(unittest.TestCase):
              patch.object(mod, "production_sha_and_deploy", side_effect=canon), \
              patch.object(mod, "public_sales_open", side_effect=lambda: next(full)), \
              patch.object(mod, "public_hotmart_open", side_effect=lambda: next(hot)), \
-             patch.object(mod, "await_status", side_effect=lambda expected, reader=None: (reader or mod.public_sales_open)().get("open") is expected), \
+             patch.object(mod, "await_status", side_effect=lambda expected, reader=None, reads=11: (reader or mod.public_sales_open)().get("open") is expected), \
              patch.object(mod, "kv_write", side_effect=lambda t, n, v, key=mod.KEY: writes.append((key, v))), \
              contextlib.redirect_stdout(io.StringIO()):
             try:
@@ -228,7 +228,7 @@ class DirectLinksSwitchTests(unittest.TestCase):
              patch.object(mod, "public_sales_open", side_effect=lambda: next(f)), \
              patch.object(mod, "public_hotmart_open", side_effect=lambda: next(h)), \
              patch.object(mod, "public_direct_open", side_effect=lambda: next(d)), \
-             patch.object(mod, "await_status", side_effect=lambda expected, reader=None: (reader or mod.public_sales_open)().get("open") is expected), \
+             patch.object(mod, "await_status", side_effect=lambda expected, reader=None, reads=11: (reader or mod.public_sales_open)().get("open") is expected), \
              patch.object(mod, "kv_write", side_effect=lambda t, n, v, key=mod.KEY: writes.append((key, v))), \
              contextlib.redirect_stdout(io.StringIO()):
             try:
@@ -273,6 +273,17 @@ class DirectLinksSwitchTests(unittest.TestCase):
             self.assertIsNotNone(err)
             self.assertEqual([k for k, _ in writes], ["sales:direct:v1", "sales:direct:v1"])
             self.assertEqual(writes[-1][1]["open"], False)
+    def test_direct_waits_150s_for_kv_propagation_and_default_stays_60s(self):
+        # Cloudflare KV: mudança (e leitura de chave inexistente em cache) pode levar 60 s ou mais para ser vista.
+        sleeps = []
+        with patch.object(mod.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+            seq = iter([{"open": False}] * 30 + [{"open": True}])
+            self.assertTrue(mod.await_status(True, lambda: next(seq), reads=mod.DIRECT_READS))
+        self.assertEqual(sum(sleeps), 150)
+        sleeps.clear()
+        with patch.object(mod.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+            self.assertFalse(mod.await_status(True, lambda: {"open": False}))
+        self.assertEqual(sum(sleeps), 50)  # padrão inalterado para os demais interruptores
     def test_emergency_close_also_turns_direct_links_off_first(self):
         writes = []
         env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/gh-pages"}
