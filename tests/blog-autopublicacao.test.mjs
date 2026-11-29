@@ -10,7 +10,6 @@ import { ensureDailyBlog, BLOG_STATUS_PREFIX, BLOG_WEEK_PREFIX, BLOG_INDEX_KEY, 
 import { ctaKitFor, blogQualityGate, blogCtaUrl, isoWeekOf, BLOG_WEEKLY_CAP, BLOG_GATE_REASONS, verifiableSource, hasFactualClaim, FONTES_PERMITIDAS } from "../worker/blog-quality-gate.mjs";
 import { readTextNormalized } from "./helpers/text.mjs";
 import { validDirectProducts } from "../worker/hotmart-direct.mjs";
-import { readFileSync as readJsonFile } from "node:fs";
 import { dailyEditorialArticle } from "../worker/blog-editorial.mjs";
 import { runAcquisitionEngine } from "../worker/acquisition-engine.mjs";
 import { CREATIVE_AUTOPUBLISH_PAUSE_KEY } from "../worker/creative-autonomy.mjs";
@@ -110,8 +109,8 @@ test("modo Hotmart: CTA /hotmart/<kit do artigo> com UTM; outro kit e checkout p
   assert.deepEqual(blogQualityGate({ article: good, rubric: RUBRIC_OK, ctaUrl: dcta, mode: dm }).reasons, []);
   assert.deepEqual(blogQualityGate({ article: good, rubric: RUBRIC_OK, ctaUrl: cta, mode: dm }).reasons, ["cta_invalido"], "c1: página pausada no lugar do /ir");
   // C1, fixture SINTÉTICA (produtos reais intocados): um sexto produto na lista fechada, fora da autorização canônica.
-  const AUTH = JSON.parse(readJsonFile(new URL("../data/p18-hotmart-direct-authorization.json", import.meta.url), "utf8"));
-  const ALLOW = JSON.parse(readJsonFile(new URL("../data/p18-commercial-allowlist.json", import.meta.url), "utf8"));
+  const AUTH = JSON.parse(readTextNormalized(new URL("../data/p18-hotmart-direct-authorization.json", import.meta.url)));
+  const ALLOW = JSON.parse(readTextNormalized(new URL("../data/p18-commercial-allowlist.json", import.meta.url)));
   const SEXTO = { slug: "kit-sintetico-sexto", kind: "kit", sku: "ZEV-SXT-999", hotmart_product_id: 9999999, checkout_code: "Z999999999Z", offer: "zzzz9999" };
   const synthSlugs = validDirectProducts(AUTH, { ...ALLOW, products: [...ALLOW.products, SEXTO] }).map((p) => p.slug);
   assert.equal(synthSlugs.includes(SEXTO.slug), false, "c1 sintético: o sexto não entra sem autorização");

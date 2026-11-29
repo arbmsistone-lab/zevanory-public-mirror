@@ -3,6 +3,7 @@
 // redirecionamento rastreado só para kit autorizado, publicadores (Bluesky e blog) e não regressão da P18.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readTextNormalized } from "./helpers/text.mjs";
 import { readFileSync } from "node:fs";
 import { validDirectProducts, DIRECT_SLUGS, directCheckoutUrl, directClickUrl, isAuthorizedDirectLink, readDirectSwitch, directRecordOpen, DIRECT_SWITCH_KEY, cleanSrc } from "../worker/hotmart-direct.mjs";
 import { validateDirectAuthorization, checkLinkShape } from "../scripts/b0/p18-commercial.mjs";
@@ -10,8 +11,8 @@ import { HOTMART_CHECKOUT, handleHotmartClick } from "../worker/sales-public-wor
 import { productLink, generateNative, validateDraft } from "../worker/acquisition-engine.mjs";
 import { blogCtaUrl, validBlogCta, salesLockReasons } from "../worker/blog-quality-gate.mjs";
 
-const AUTH = JSON.parse(readFileSync(new URL("../data/p18-hotmart-direct-authorization.json", import.meta.url), "utf8"));
-const ALLOW = JSON.parse(readFileSync(new URL("../data/p18-commercial-allowlist.json", import.meta.url), "utf8"));
+const AUTH = JSON.parse(readTextNormalized(new URL("../data/p18-hotmart-direct-authorization.json", import.meta.url)));
+const ALLOW = JSON.parse(readTextNormalized(new URL("../data/p18-commercial-allowlist.json", import.meta.url)));
 const KITS = ["ia-na-pratica", "vendas-na-pratica", "lucro-e-caixa", "combo-ia-vendas", "negocio-completo"];
 
 test("C1.1 fonte única: o Worker aceita e recusa a autorização exatamente como o verificador da P18", () => {
@@ -139,7 +140,7 @@ test("C1.8 lead rastreado: páginas de kit levam ao cadastro com ?produto=; o ki
   const { interestFromPage } = await import("../worker/lead-magnet.mjs");
   // Páginas geradas: cada kit tem exatamente 1 link ao cadastro, com o próprio kit e UTM de lista de espera.
   for (const kit of KITS) {
-    const html = readFileSync(new URL(`../sales-public/${kit}.html`, import.meta.url), "utf8");
+    const html = readTextNormalized(new URL(`../sales-public/${kit}.html`, import.meta.url));
     const links = [...html.matchAll(/href="(\/material-gratuito\?[^"]*)" data-zev-lead="([^"]+)"/g)];
     assert.equal(links.length, 1, "[C1.8.1] " + kit);
     assert.equal(links[0][2], kit, "[C1.8.2] " + kit);
