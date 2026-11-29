@@ -1,0 +1,39 @@
+name: Owner chat read-only proof
+
+# Certifica a comunicação autenticada do Epaminondas em produção: lê, numa transação READ ONLY, sessões e
+# mensagens de uma janela e imprime só metadados (horários, remetente, tipo, tamanho, intenção e modelo da
+# resposta). Nunca imprime texto, hash de token ou segredo; nunca grava. Só disparo manual.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Início da janela (ISO 8601, UTC)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: owner-chat-readonly-proof
+  cancel-in-progress: false
+
+jobs:
+  proof:
+    environment: gh-pages-automacao  # B01 M1: segredos só no Environment (gh-pages)
+    if: ${{ github.ref == 'refs/heads/gh-pages' }}  # B01 patch 05b
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/owner-chat-readonly-proof.test.mjs
+      - run: npm install --no-save --no-audit --no-fund pg@8.16.3
+      - name: Read-only proof
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PROOF_SINCE: ${{ inputs.since }}
+        run: node scripts/audit/owner-chat-readonly-proof.mjs
