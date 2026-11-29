@@ -15,7 +15,7 @@ tests/atendimento.test.mjs 15
 tests/attribution.test.mjs 8
 tests/automation-traffic-guard.test.mjs 5
 tests/autonomy-health.test.mjs 4
-tests/autonomy-inventory.test.mjs 8
+tests/autonomy-inventory.test.mjs 9
 tests/b0-baseline.test.mjs 37
 tests/b01-m1-critical-effect-classification.test.mjs 10
 tests/b01-rollback-secret-probe-worker.test.mjs 3

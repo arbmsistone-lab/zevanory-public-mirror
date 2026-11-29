@@ -23,7 +23,7 @@ test("fresh evidence proves, stale does not; reserved acts never enter the denom
   assert.equal(p.bluesky.proven, true); assert.equal(p.blog.proven, false);
   assert.equal(p.indexnow.proven, true); assert.equal(p.funnel.proven, false); // funnel needs the server heartbeat now
   assert.equal(p.contracts.eligible, false);
-  assert.equal(r.eligible, inv.processes.filter((x) => x.eligible).length);
+  assert.equal(r.eligible, inv.processes.filter((x) => x.eligible && x.state !== "retired").length);
   assert.equal(r.dependencies[0].impact, "high");
   // Agenda do blog seg/qua/sex: a publicação de sexta prova o processo no sábado e no domingo (até 80 h), não depois.
   const fri = (at) => evaluateInventory(inv, { byDay: { "2026-10-09": { blog: { status: "publicado", at } } } }, now).processes.find((x) => x.id === "blog").proven;
@@ -53,7 +53,9 @@ test("dispatcher (workflow_run), panel live proof and backup prove only with a s
 
 test("voice attendant counts only with a fresh, fully passing end-to-end evaluation", () => {
   const at = "2026-10-12T09:00:00Z";
-  const pv = (v) => evaluateInventory(inv, { voiceEval: v }, now).processes.find((x) => x.id === "support-voice");
+  // A regra da prova de voz continua testada num processo sintético (o support-voice real foi retirado com o WhatsApp).
+  const VOICE = { processes: [{ id: "support-voice", eligible: true, state: "autonomous", evidence: { type: "voice_eval", maxAgeHours: 192 } }] };
+  const pv = (v) => evaluateInventory(VOICE, { voiceEval: v }, now).processes.find((x) => x.id === "support-voice");
   assert.equal(pv({ ok: true, generatedAt: at, scorePct: 100, fallback: { ok: true } }).proven, true);
   assert.equal(pv({ ok: false, generatedAt: at, scorePct: 66.7, fallback: { ok: true } }).proven, false);
   assert.equal(pv({ ok: true, generatedAt: "2026-10-01T09:00:00Z" }).proven, false);
@@ -71,7 +73,8 @@ test("hourly heartbeat proves funnel and nurture; a failing task is FAIL, not 'n
   assert.equal(get(beat({ funnel: "ok" }, "2026-10-13T06:00:00Z"), "funnel").proven, false); // stale heartbeat
   const delivery = get({}, "delivery");
   assert.equal(delivery.state, "awaiting_event"); assert.equal(classifyProcess(delivery).state, "BLOCKED");
-  const voice = get({ voiceEval: { ok: false, generatedAt: "2026-10-12T15:00:00Z", scorePct: 0 } }, "support-voice");
+  const voice = evaluateInventory({ processes: [{ id: "support-voice", eligible: true, state: "autonomous", evidence: { type: "voice_eval", maxAgeHours: 192 } }] }, { voiceEval: { ok: false, generatedAt: "2026-10-12T15:00:00Z", scorePct: 0 } }, now).processes[0];
+  assert.equal(get({}, "support-voice").state, "retired");
   assert.equal(classifyProcess(voice).state, "FAIL");
 });
 
@@ -105,4 +108,19 @@ test("F0 nº 7: Telegram de divulgação fora do denominador (desligado por deci
   const p = r.processes.find((x) => x.id === "telegram");
   assert.equal(p.eligible, false); assert.equal(p.proven, false);
   assert.equal(r.dependencies.some((d) => d.id === "telegram"), false);
+});
+
+test("retirado por decisão sai do denominador corrente, mas o histórico preserva a régua antiga", () => {
+  const def = { processes: [
+    { id: "a", eligible: true, state: "autonomous", evidence: { type: "probes" } },
+    { id: "b", eligible: true, state: "awaiting_event", evidence: { type: "none" } },
+    { id: "c", eligible: true, state: "retired", evidence: { type: "none" }, retired: { since: "2026-11-25", decision: "x" } },
+  ] };
+  const r = evaluateInventory(def, { probes: [{ ok: true }] }, now);
+  assert.equal(r.eligible, 2, "[INV.ret.1]"); assert.equal(r.provenAutonomous, 1, "[INV.ret.2]"); assert.equal(r.pct, 50, "[INV.ret.3]");
+  assert.deepEqual(r.retired, ["c"], "[INV.ret.4]"); assert.equal(r.eligibleHistorical, 3, "[INV.ret.5]"); assert.equal(r.pctHistorical, 33.3, "[INV.ret.6]");
+  assert.equal(r.processes.find((p) => p.id === "c").proven, false, "[INV.ret.7] retirado nunca conta como comprovado");
+  const real = evaluateInventory(inv, {}, now);
+  for (const p of inv.processes.filter((x) => x.state === "retired")) assert.ok(p.retired?.decision && p.retired?.since && p.retired?.approval, "[INV.ret.8] retirada exige decisão, data e aprovação registradas: " + p.id);
+  assert.equal(real.eligibleHistorical, inv.processes.filter((x) => x.eligible).length, "[INV.ret.9]");
 });
