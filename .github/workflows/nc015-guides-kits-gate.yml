@@ -5,6 +5,7 @@ on:
       - "worker/kit-*"
       - "worker/nc015-sales-scope.mjs"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "worker/cloudflare-worker.compat.mjs"
       - "worker/cp-nc011-routing.mjs"
       - "scripts/ci/nc015-*"

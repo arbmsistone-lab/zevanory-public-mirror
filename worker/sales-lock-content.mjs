@@ -5,6 +5,7 @@
 // barra final, preço em reais e as chamadas de compra explícitas.
 import { hasCheckoutCta } from "./politica-unica.mjs";
 import { readSalesSwitch, readHotmartSwitch, hotmartProductOpen } from "./sales-control.mjs";
+import { readDirectSwitch } from "./hotmart-direct.mjs";
 
 const PRICE_RE = /R\$\s*\d/i;
 const COMPRAR_RE = /\/comprar(?![\p{L}\p{N}-])/u;
@@ -72,7 +73,16 @@ export async function purchaseOpenFor(env, skuOrSlug) {
 // Leitura única por execução para os publicadores: {full, hotmart}. hotmart só vale com o completo fechado.
 export async function readPurchaseMode(env) {
   const full = await contentSalesOpen(env);
-  return { full, hotmart: !full && (await hotmartKitsOpen(env)) };
+  const hotmart = !full && (await hotmartKitsOpen(env));
+  return { full, hotmart, direct: !full && !hotmart && (await directLinksOpen(env)) };
+}
+// C1: interruptor próprio aberto (sales:direct:v1) E as duas travas do site fechadas. Erro = fechado.
+export async function directLinksOpen(env) {
+  try {
+    if (await contentSalesOpen(env)) return false;
+    if (await hotmartKitsOpen(env)) return false;
+    return (await readDirectSwitch(env)).open === true;
+  } catch { return false; }
 }
 
 // Filtro de conteúdo no modo Hotmart: o texto de UM kit pode levar o seu preço exato ("R$ <preço>", com ou sem ",00")
@@ -82,7 +92,8 @@ const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function hotmartLockViolations(text, skuOrSlug) {
   const kit = hotmartKit(skuOrSlug);
   if (!kit) return salesLockViolations(text);
-  const link = new RegExp("https://vendas\\.zevanory\\.api\\.br/hotmart/" + escRe(kit.slug) + "(?![\\p{L}\\p{N}/-])(?:\\?[A-Za-z0-9=&_%.-]*)?", "gu");
+  // C1: o mesmo kit também pode levar o caminho rastreado /hotmart/<slug>/ir (redireciona ao link direto autorizado).
+  const link = new RegExp("https://vendas\\.zevanory\\.api\\.br/hotmart/" + escRe(kit.slug) + "(?:/ir)?(?![\\p{L}\\p{N}/-])(?:\\?[A-Za-z0-9=&_%.-]*)?", "gu");
   const price = new RegExp("R\\$\\s*" + kit.price + "(?:,00)?(?![\\d.,]*\\d)", "g");
   return salesLockViolations(String(text ?? "").replace(link, " ").replace(price, " "));
 }

@@ -13,6 +13,20 @@
 import { CREATIVE_FORBIDDEN_RE } from "./creative-autonomy.mjs";
 import { trigramSimilarity } from "./blog-editorial.mjs";
 import { hotmartKit, hotmartLockViolations, salesLockViolations } from "./sales-lock-content.mjs";
+import { DIRECT_SLUGS } from "./hotmart-direct.mjs";
+// C1 (29/11/2026): modo "direct" (vitrine fechada, interruptor sales:direct:v1 aberto) usa o caminho rastreado
+// /hotmart/<kit>/ir, só para os kits da autorização comercial canônica.
+// Os parâmetros kitOf/directSlugs existem só para a prova com fixture sintética (sexto produto fora da autorização);
+// a produção usa sempre hotmartKit e a lista validada DIRECT_SLUGS.
+export const ctaKitFor = (article, mode, { kitOf = hotmartKit, directSlugs = DIRECT_SLUGS } = {}) => {
+  if (mode?.full === true) return null;
+  const kit = kitOf(article?.product);
+  if (!kit) return null;
+  if (mode?.hotmart === true) return { ...kit, path: "/hotmart/" + kit.slug };
+  if (mode?.direct === true && directSlugs.includes(kit.slug)) return { ...kit, path: "/hotmart/" + kit.slug + "/ir" };
+  return null;
+};
+const ctaKit = (article, mode) => ctaKitFor(article, mode);
 import FONTES from "../data/fontes-permitidas.json" with { type: "json" };
 
 export const BLOG_GATE_VERSION = "blog-gate/v1";
@@ -85,8 +99,8 @@ export const blogCampaignOf = (day) => "blog_" + str(day).replaceAll("-", "");
 // CTA do artigo, decidido pela trava no momento da publicação: modo Hotmart (interruptor completo fechado) e o produto
 // é um dos 5 kits -> /hotmart/<slug>; qualquer outro caso -> material gratuito. Nunca o checkout próprio.
 export function blogCtaUrl(article = {}, mode = {}) {
-  const kit = mode?.full !== true && mode?.hotmart === true ? hotmartKit(article.product) : null;
-  const u = new URL(BLOG_SALES_ORIGIN + (kit ? "/hotmart/" + kit.slug : "/material-gratuito"));
+  const kit = ctaKit(article, mode);
+  const u = new URL(BLOG_SALES_ORIGIN + (kit ? kit.path : "/material-gratuito"));
   u.searchParams.set("utm_source", "blog"); u.searchParams.set("utm_medium", "organic"); u.searchParams.set("utm_campaign", blogCampaignOf(article.day));
   return u.toString();
 }
@@ -96,14 +110,14 @@ export function validBlogCta(url, article = {}, mode = {}) {
   if (u.protocol !== "https:" || u.hostname !== "vendas.zevanory.api.br" || u.username || u.password || u.port) return false;
   if (u.searchParams.get("utm_source") !== "blog" || u.searchParams.get("utm_medium") !== "organic" || u.searchParams.get("utm_campaign") !== blogCampaignOf(article.day)) return false;
   if (FREE_PATH_RE.test(u.pathname)) return true;
-  const kit = mode?.full !== true && mode?.hotmart === true ? hotmartKit(article.product) : null;
-  return Boolean(kit) && u.pathname === "/hotmart/" + kit.slug;
+  const kit = ctaKit(article, mode);
+  return Boolean(kit) && u.pathname === kit.path;
 }
 
 export function salesLockReasons(article = {}, mode = {}) {
   if (mode?.full === true) return [];
   const text = articleText(article);
-  const kit = mode?.hotmart === true ? hotmartKit(article.product) : null;
+  const kit = ctaKit(article, mode);
   return kit ? hotmartLockViolations(text, kit.sku) : salesLockViolations(text);
 }
 

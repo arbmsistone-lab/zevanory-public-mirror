@@ -14,6 +14,7 @@ on:
       - "scripts/ci/mutants_comprar_noindex.py"
       - "tests/test_mutants_comprar_classifier.py"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "worker/politica-unica.mjs"
       - "data/politica-unica.json"
       - "sales-worker.mjs"

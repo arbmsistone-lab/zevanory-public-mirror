@@ -1,7 +1,7 @@
 import { readFinancialProofSnapshot } from "./commercial-metrics-projection.mjs";
 import { brandedEmailHtml } from "./brand-email.mjs";
 import { CONTACT_HTML, CONTACT_TEXT_OR, LEGAL_IDENTITY } from "./politica-unica.mjs";
-import { FISCAL_PROCESS, fiscalProcessDefined } from "./fiscal-process.mjs"; import HOTMART_ALLOW from "../data/p18-commercial-allowlist.json" with { type: "json" }; // D12
+import { FISCAL_PROCESS, fiscalProcessDefined } from "./fiscal-process.mjs"; import HOTMART_ALLOW from "../data/p18-commercial-allowlist.json" with { type: "json" }; import { readDirectSwitch } from "./hotmart-direct.mjs"; // D12; C1
 // Sales switch + customer self-service delivery recovery.
 // Deploy note (2026-10-07): first production rollout was rolled back by the CSP smoke (inline footer style on the sales site, fixed in #460).
 //
@@ -162,6 +162,17 @@ export async function handleSalesControl(request, env, { sqlFactory, worker, ctx
     if (request.method !== "GET") return json(405, { error: "method_not_allowed" });
     const hs = await readHotmartSwitch(env);
     return json(200, { open: hs.open === true, channel: "hotmart", revision: hs.revision || null, products: hs.open === true ? hs.products : [] });
+  }
+  // C1 (29/11/2026): links diretos autorizados com a vitrine fechada. Leitura pública só do estado (sem segredo); a
+  // divulgação e o redirecionamento /hotmart/<kit>/ir só valem com este interruptor aberto E as duas travas do site
+  // fechadas (efetivo = open && vendas fechadas && modo Hotmart fechado).
+  if (path === "/api/sales/direct-status") {
+    if (request.method !== "GET") return json(405, { error: "method_not_allowed" });
+    const ds = await readDirectSwitch(env);
+    const full = (await readSalesSwitch(env))?.enabled === true;
+    const hs = await readHotmartSwitch(env);
+    const effective = ds.open === true && !full && hs.open !== true;
+    return json(200, { open: effective, channel: "hotmart_direct", revision: ds.revision || null, products: effective ? ds.products : [] });
   }
   if (path === "/entrega/reenviar") {
     return request.method === "GET" || request.method === "HEAD" ? html(200, RESEND_PAGE) : json(405, { error: "method_not_allowed" });
