@@ -22,6 +22,7 @@ on:
       - "data/p18-leitura-br-endpoint.json"
       - "tests/p18-live-br.test.mjs"
       - "scripts/ci/mutants_p18_live_br.py"
+      - "tests/p18-funcao-publicada.test.mjs"
       - "scripts/p18/edge/**"
       - "data/p18-commercial-allowlist.json"
       - "data/p18-hotmart-direct-authorization.json"
@@ -86,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/mutants_p18_live_br.py | tee /tmp/mlb.txt
-          grep -qx "CONTRAPROVAS total=23 detected=23" /tmp/mlb.txt
+          grep -qx "CONTRAPROVAS total=36 detected=36" /tmp/mlb.txt
       - name: Sem bytecode rastreado
         shell: bash
         run: test -z "$(git ls-files '*.pyc' '**/__pycache__/**')"
@@ -120,7 +121,7 @@ jobs:
           # Zero FAIL lines is the green case: grep exits 1 then, which must not fail the step (exit code comes from node).
           { grep -E '^FAIL ' "$RUNNER_TEMP/live.txt" || true; } | head -20 | while read -r l; do echo "::error title=P18_COMMERCIAL_FAIL::$l"; done
           exit "$code"
-      - name: P18 prova BRL oficial v1
+      - name: P18 prova BRL oficial v2
         id: prova_brl_oficial
         # Marcador versionado de PASS OFICIAL EM BRL. O job "prazo" lê a CONCLUSÃO deste passo e do job pela API
         # (não o log). Só roda com o live verde e só passa com a leitura de São Paulo válida e identificada.
@@ -142,7 +143,7 @@ jobs:
 
   prazo:
     # Depois do live (mesmo que ele falhe): decide o prazo da evidência a partir da API do GitHub — conclusão efetiva
-    # do job live e do passo "P18 prova BRL oficial v1" desta e das execuções anteriores (paginado e validado).
+    # do job live e do passo "P18 prova BRL oficial v2" desta e das execuções anteriores (paginado e validado).
     # Sai 1 em ALERTA, EXPIRADO ou INDISPONIVEL: este job e a execução ficam vermelhos.
     needs: live
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/gh-pages' }}

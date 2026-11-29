@@ -39,9 +39,19 @@ export const verifierSha256 = (file = join(HERE, "p18-commercial.mjs")) => creat
 // Decisão (F05) — código de saída do job prazo: 0 só em OK; ALERTA, EXPIRADO e INDISPONIVEL saem 1 (o job e a
 // execução ficam vermelhos; o relatório p18-prazo.json e o resumo do job registram o estado).
 export const LIVE_JOB_NAME = "p18-commercial / live (somente GET)";
-export const PROOF_STEP = "P18 prova BRL oficial v1";
+// v2 (29/11): a prova passou a exigir também a identidade do projeto Supabase e o bundle_sha256 da função inteira.
+// Uma prova v1 (critérios antigos) NUNCA é aceita como v2: o nome do passo é comparado por igualdade exata.
+export const PROOF_STEP = "P18 prova BRL oficial v2";
 export const PRAZO_JOB_NAME = "p18-commercial / prazo da evidência";
-export const ALERT_CONSECUTIVE = 2, EXPIRY_MS = 24 * 3600 * 1000, HISTORY_WINDOW_MS = 26 * 3600 * 1000, FUTURE_TOLERANCE_MS = 60 * 1000;
+export const ALERT_CONSECUTIVE = 2, EXPIRY_MS = 24 * 3600 * 1000;
+// F07 — janela de busca × validade. A API filtra por created_at, a validade conta do completed_at da prova. Uma prova
+// só pode terminar até RUN_MAX_SPAN_MS depois da criação da execução: fila máxima do GitHub Actions (24 h) + limite
+// de execução de job hospedado (6 h; o job live tem timeout-minutes 12). Logo, toda prova ainda válida (≤ 24 h) vem
+// de execução criada há no máximo EXPIRY_MS + RUN_MAX_SPAN_MS = 54 h: a busca usa essa janela e a prova que termina
+// além de created_at + RUN_MAX_SPAN_MS é rejeitada (fora da janela da execução).
+export const RUN_MAX_SPAN_MS = 30 * 3600 * 1000, HISTORY_WINDOW_MS = EXPIRY_MS + RUN_MAX_SPAN_MS;
+// Sem tolerância para o futuro: "agora" é o relógio do PRÓPRIO GitHub (cabeçalho Date da resposta da API), o mesmo
+// que carimba completed_at; o relógio do runner não entra. Qualquer instante depois de "agora" é inválido.
 export const MAX_PAGES = 10, PER_PAGE = 100;
 const isoOk = (t) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(t) && Number.isFinite(Date.parse(t));
 const SHA40 = /^[0-9a-f]{40}$/;
@@ -55,7 +65,10 @@ export function classifyRun(run, now = Date.now()) {
   if (lives.length > 1) return { kind: "sem_prova_brl", reason: "job_live_duplicado", at: fallbackAt };
   const job = lives[0];
   if (job.status !== "completed") return { kind: "provisorio", reason: "job_live_nao_concluido", at: fallbackAt };
-  const jobAt = isoOk(job.completed_at) ? job.completed_at : fallbackAt;
+  // Datas do job: válidas, em ordem, depois da criação da execução e não no futuro (relógio do GitHub).
+  const created = Date.parse(run.created_at), js = Date.parse(job.started_at), jc = Date.parse(job.completed_at);
+  if (!isoOk(job.started_at) || !isoOk(job.completed_at) || js > jc || js < created || jc > now) return { kind: "sem_prova_brl", reason: "job_datas_invalidas", at: fallbackAt };
+  const jobAt = job.completed_at;
   if (job.conclusion !== "success") return { kind: "sem_prova_brl", reason: "job_live_" + String(job.conclusion), at: jobAt };
   const proofs = (Array.isArray(job.steps) ? job.steps : []).filter((st) => st && st.name === PROOF_STEP);
   if (proofs.length !== 1) return { kind: "sem_prova_brl", reason: proofs.length ? "passo_prova_duplicado" : "passo_prova_ausente", at: jobAt };
@@ -63,39 +76,54 @@ export function classifyRun(run, now = Date.now()) {
   if (pr.conclusion !== "success") return { kind: "sem_prova_brl", reason: "passo_prova_" + String(pr.conclusion), at: jobAt };
   if (!isoOk(pr.completed_at)) return { kind: "sem_prova_brl", reason: "prova_sem_data", at: jobAt };
   const t = Date.parse(pr.completed_at);
-  if (t - now > FUTURE_TOLERANCE_MS) return { kind: "sem_prova_brl", reason: "prova_no_futuro", at: jobAt };
-  if ((isoOk(job.started_at) && t < Date.parse(job.started_at)) || (isoOk(job.completed_at) && t > Date.parse(job.completed_at))) return { kind: "sem_prova_brl", reason: "prova_fora_do_job", at: jobAt };
+  if (t > now) return { kind: "sem_prova_brl", reason: "prova_no_futuro", at: jobAt };
+  if (t < js || t > jc) return { kind: "sem_prova_brl", reason: "prova_fora_do_job", at: jobAt };
+  if (t - created > RUN_MAX_SPAN_MS) return { kind: "sem_prova_brl", reason: "prova_fora_da_janela_da_execucao", at: jobAt };
   return { kind: "pass_oficial_brl", reason: "ok", at: pr.completed_at };
 }
 
-// hist = {ok:true, runs:[...], current_run_id} | {ok:false, reason}
-export function deadlineStatus(hist, now = Date.now()) {
-  if (!hist || hist.ok !== true || !Array.isArray(hist.runs)) return { decision: "INDISPONIVEL", history_available: false, reason: hist?.reason || "historico_ausente", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null };
+// hist = {ok:true, runs:[...], server_now, current_run_id, current_run_attempt} | {ok:false, reason}
+// "now" da decisão = hist.server_now (cabeçalho Date do GitHub). runnerNow só serve de sanidade (±10 min).
+const UNAVAIL = (reason) => ({ decision: "INDISPONIVEL", history_available: false, reason, consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null, now: null });
+export function deadlineStatus(hist, runnerNow = Date.now()) {
+  if (!hist || hist.ok !== true || !Array.isArray(hist.runs)) return UNAVAIL(hist?.reason || "historico_ausente");
+  if (!isoOk(hist.server_now) || Math.abs(Date.parse(hist.server_now) - runnerNow) > 10 * 60 * 1000) return UNAVAIL("relogio_do_github_invalido");
+  const now = Date.parse(hist.server_now);
   const seen = new Set();
-  for (const r of hist.runs) { const k = r.id + ":" + r.run_attempt; if (seen.has(k) || seen.has(String(r.id))) return { decision: "INDISPONIVEL", history_available: false, reason: "run_duplicado", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null }; seen.add(k); seen.add(String(r.id)); }
+  for (const r of hist.runs) { if (seen.has(String(r.id))) return UNAVAIL("run_duplicado"); seen.add(String(r.id)); }
   const cls = hist.runs.map((r) => ({ id: r.id, attempt: r.run_attempt, ...classifyRun(r, now) })).filter((c) => c.kind !== "ignorar");
-  const current = hist.current_run_id ? cls.find((c) => c.id === hist.current_run_id) || null : null;
-  if (hist.current_run_id && !current) return { decision: "INDISPONIVEL", history_available: false, reason: "execucao_atual_ausente", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null };
-  if (cls.some((c) => !c.at)) return { decision: "INDISPONIVEL", history_available: false, reason: "data_invalida", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null };
+  let current = null;
+  if (hist.current_run_id) {
+    current = cls.find((c) => c.id === hist.current_run_id) || null;
+    if (!current) return UNAVAIL("execucao_atual_ausente");
+    if (!Number.isInteger(hist.current_run_attempt) || current.attempt !== hist.current_run_attempt) return UNAVAIL("tentativa_atual_divergente");
+    if (current.kind === "provisorio") return UNAVAIL("execucao_atual_provisoria");
+  }
+  if (cls.some((c) => !c.at)) return UNAVAIL("data_invalida");
   const ordered = cls.filter((c) => c.kind !== "provisorio").sort((x, y) => Date.parse(y.at) - Date.parse(x.at) || y.id - x.id);
   let consecutive = 0;
   for (const c of ordered) { if (c.kind === "pass_oficial_brl") break; consecutive++; }
   const lastPass = ordered.find((c) => c.kind === "pass_oficial_brl") || null;
   const age = lastPass ? now - Date.parse(lastPass.at) : null;
-  const valid = lastPass !== null && age >= -FUTURE_TOLERANCE_MS && age <= EXPIRY_MS;
+  const valid = lastPass !== null && age >= 0 && age <= EXPIRY_MS;
   const decision = !valid ? "EXPIRADO" : consecutive >= ALERT_CONSECUTIVE ? "ALERTA" : "OK";
   return { decision, history_available: true, reason: null, consecutive_failures: consecutive, last_pass_at: lastPass?.at ?? null,
-    hours_since_pass: age === null ? null : Math.round((age / 3600000) * 100) / 100, current: current ? { id: current.id, attempt: current.attempt, kind: current.kind, reason: current.reason } : null };
+    hours_since_pass: age === null ? null : Math.round((age / 3600000) * 100) / 100, current: current ? { id: current.id, attempt: current.attempt, kind: current.kind, reason: current.reason } : null, now: hist.server_now };
 }
 export const deadlineExitCode = (st) => (st && st.decision === "OK" ? 0 : 1);
 
 // API do GitHub, somente GET, só o próprio repositório; paginação até total_count e validação de cada objeto.
-export async function collectHistory({ repo, token, fetchImpl = fetch, now = Date.now(), workflow = "p18-commercial-check.yml", currentRunId = null } = {}) {
+export async function collectHistory({ repo, token, fetchImpl = fetch, now = Date.now(), workflow = "p18-commercial-check.yml", currentRunId = null, currentRunAttempt = null } = {}) {
   const bad = (reason) => ({ ok: false, reason });
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return bad("sem_token_ou_repo");
+  let serverNow = null;
   const api = async (path) => {
     const r = await fetchImpl("https://api.github.com/repos/" + repo + path, { method: "GET", headers: { accept: "application/vnd.github+json", authorization: "Bearer " + token, "x-github-api-version": "2022-11-28" } });
     if (r.status !== 200) throw new Error("http_" + r.status);
+    // Relógio do GitHub: o MAIOR cabeçalho Date entre as respostas (a última leitura define "agora").
+    const d = Date.parse(typeof r.headers?.get === "function" ? r.headers.get("date") : NaN);
+    if (!Number.isFinite(d)) throw new Error("sem_data_do_github");
+    if (serverNow === null || d > serverNow) serverNow = d;
     return JSON.parse(await r.text());
   };
   const pages = async (path, key) => {
@@ -126,7 +154,7 @@ export async function collectHistory({ repo, token, fetchImpl = fetch, now = Dat
         jobs: jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion ?? null, started_at: j.started_at ?? null, completed_at: j.completed_at ?? null,
           steps: j.steps.map((st) => ({ name: st.name, conclusion: st.conclusion ?? null, completed_at: st.completed_at ?? null })) })) });
     }
-    return { ok: true, runs: out, current_run_id: currentRunId };
+    return { ok: true, runs: out, server_now: new Date(serverNow).toISOString().replace(/\.\d{3}Z$/, "Z"), current_run_id: currentRunId, current_run_attempt: currentRunAttempt };
   } catch (e) { return bad(String(e?.message || e).slice(0, 60)); }
 }
 
@@ -200,11 +228,11 @@ async function main(argv) {
   const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
   if (argv.includes("--deadline")) {
     // Job "prazo" (depois do live): resultado efetivo do job live e do passo de prova, desta e das execuções anteriores.
-    const runId = Number(process.env.GITHUB_RUN_ID) || null;
-    const hist = await collectHistory({ repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, currentRunId: runId });
+    const runId = Number(process.env.GITHUB_RUN_ID) || null, runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT) || null;
+    const hist = await collectHistory({ repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, currentRunId: runId, currentRunAttempt: runAttempt });
     const st = deadlineStatus(hist);
     const out = arg("--out", null);
-    if (out) writeFileSync(out, JSON.stringify({ schema: "zevanory.p18.prazo.v1", at: new Date().toISOString(), run_id: runId, ...st }, null, 2) + "\n");
+    if (out) writeFileSync(out, JSON.stringify({ schema: "zevanory.p18.prazo.v2", at: new Date().toISOString(), run_id: runId, run_attempt: runAttempt, proof_step: PROOF_STEP, ...st }, null, 2) + "\n");
     console.log(`P18_PRAZO decisao=${st.decision} historico=${st.history_available ? "disponivel" : "indisponivel:" + st.reason} falhas_seguidas=${st.consecutive_failures ?? "-"} ultimo_pass_oficial_brl=${st.last_pass_at ?? "nenhum"} horas_desde_pass=${st.hours_since_pass ?? "-"} atual=${st.current ? st.current.kind + ":" + st.current.reason : "-"}`);
     if (st.decision === "INDISPONIVEL") console.log(`::error title=P18_HISTORICO_INDISPONIVEL::${st.reason}: prazo não comprovável (falha fechada)`);
     if (st.decision === "ALERTA") console.log(`::error title=P18_ALERTA_SEM_EVIDENCIA::${st.consecutive_failures} execuções oficiais seguidas sem PASS em BRL`);

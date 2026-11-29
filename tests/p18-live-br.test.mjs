@@ -93,7 +93,9 @@ function mkRun({ id = 1, attempt = 1, event = "schedule", branch = "gh-pages", m
     steps: [{ name: "Verificação comercial live", conclusion: "success", completed_at: iso(min - 2) }, proofStep("success", min - 2.5), { name: "Relatório", conclusion: "success", completed_at: iso(min - 2.9) }], ...live };
   return { id, run_attempt: attempt, event, head_branch: branch, head_sha: SHA_A, created_at: iso(min), jobs: [...(lives ?? [L]), ...extraJobs] };
 }
-const H = (runs, current = null) => ({ ok: true, runs, current_run_id: current });
+const SERVER_NOW = new Date(NOW).toISOString().replace(/\.\d{3}Z$/, "Z");
+const H = (runs, current = null, attempt) => ({ ok: true, runs, server_now: SERVER_NOW, current_run_id: current,
+  current_run_attempt: current === null ? null : attempt ?? (runs.find((r) => r.id === current)?.run_attempt ?? 1) });
 
 test("P18LB.5 (F01): só a conclusão EFETIVA do passo versionado e do job conta; log não decide; job não concluído é provisório", () => {
   assert.equal(classifyRun(mkRun(), NOW).kind, "pass_oficial_brl", "[P18LB.5] referência: job e passo verdes");
@@ -115,7 +117,13 @@ test("P18LB.5 (F01): só a conclusão EFETIVA do passo versionado e do job conta
   const prov = mkRun({ id: 9, min: 1, live: { status: "in_progress", conclusion: null } });
   assert.equal(classifyRun(prov, NOW).kind, "provisorio");
   const st = deadlineStatus(H([prov], 9), NOW);
-  assert.deepEqual([st.decision, st.current.kind, st.last_pass_at], ["EXPIRADO", "provisorio", null], "[P18LB.5] provisório não consolida PASS");
+  assert.deepEqual([st.decision, st.reason, st.last_pass_at], ["INDISPONIVEL", "execucao_atual_provisoria", null], "[P18LB.5] execução atual provisória: sem decisão conclusiva");
+  // Outra execução provisória (não a atual) não conta nem como PASS nem na sequência.
+  const st2 = deadlineStatus(H([mkRun({ id: 8, min: 5 }), prov], 8), NOW);
+  assert.deepEqual([st2.decision, st2.consecutive_failures], ["OK", 0], "[P18LB.5] provisória alheia ignorada");
+  // Provisória alheia mais recente não interrompe a sequência de falhas nem vira PASS.
+  const seq = deadlineStatus(H([mkRun({ id: 11, min: 4, live: { conclusion: "failure" } }), mkRun({ id: 10, min: 5, live: { conclusion: "failure" } }), mkRun({ id: 12, min: 1, live: { status: "in_progress", conclusion: null } }), mkRun({ id: 1, min: 60 })], 11), NOW);
+  assert.deepEqual([seq.decision, seq.consecutive_failures], ["ALERTA", 2], "[P18LB.5] provisória não interrompe a sequência");
   // Fora do escopo: PR, outra branch.
   assert.equal(classifyRun(mkRun({ event: "pull_request" }), NOW).kind, "ignorar");
   assert.equal(classifyRun(mkRun({ branch: "feat/x" }), NOW).kind, "ignorar");
@@ -150,8 +158,10 @@ test("P18LB.7 (F04): validade de 24 h conta da conclusão da prova; limite exato
   const queued = mkRun({ id: 1, min: 25 * 60, live: { started_at: iso(23 * 60 + 1), completed_at: iso(23 * 60 - 1), steps: [proofStep("success", 23 * 60)] } });
   assert.deepEqual([deadlineStatus(H([queued]), NOW).decision, deadlineStatus(H([queued]), NOW).last_pass_at], ["OK", iso(23 * 60)], "[P18LB.7] vale a conclusão da prova");
   // Prova no futuro, sem data, fora da janela do job.
-  const fut = mkRun({ live: { completed_at: iso(-5), steps: [proofStep("success", -5)] } });
-  assert.deepEqual([classifyRun(fut, NOW).reason, deadlineStatus(H([fut]), NOW).decision], ["prova_no_futuro", "EXPIRADO"], "[P18LB.7] prova no futuro");
+  const fut = mkRun({ live: { steps: [proofStep("success", -0.05)] } });
+  assert.deepEqual([classifyRun(fut, NOW).reason, deadlineStatus(H([fut]), NOW).decision], ["prova_no_futuro", "EXPIRADO"], "[P18LB.7] prova 3 s no futuro (sem tolerância)");
+  const jobFut = mkRun({ live: { completed_at: iso(-5), steps: [proofStep("success", 10)] } });
+  assert.equal(classifyRun(jobFut, NOW).reason, "job_datas_invalidas", "[P18LB.7] job concluído no futuro");
   assert.equal(classifyRun(mkRun({ live: { steps: [proofStep("success", null)] } }), NOW).reason, "prova_sem_data");
   assert.equal(classifyRun(mkRun({ live: { steps: [{ ...proofStep(), completed_at: "ontem" }] } }), NOW).reason, "prova_sem_data", "[P18LB.7] data inválida");
   assert.equal(classifyRun(mkRun({ min: 60, live: { started_at: iso(59), completed_at: iso(58), steps: [proofStep("success", 120)] } }), NOW).reason, "prova_fora_do_job");
@@ -172,7 +182,7 @@ function fakeApi({ runs, total = runs.length, perPage = 100, jobsOf = (r) => r.j
   const f = async (u, init) => {
     calls.push({ u, m: init.method, auth: !!init.headers.authorization });
     const url = new URL(u), page = Number(url.searchParams.get("page")), pp = Number(url.searchParams.get("per_page"));
-    const resp = (body) => ({ status: 200, text: async () => JSON.stringify(body) });
+    const resp = (body) => ({ status: 200, headers: { get: (k) => (k === "date" ? new Date(NOW).toUTCString() : null) }, text: async () => JSON.stringify(body) });
     if (/\/actions\/workflows\/[^/]+\/runs$/.test(url.pathname)) {
       const slice = runs.slice((page - 1) * perPage, page * perPage).map((r) => ({ id: r.id, run_attempt: r.run_attempt, event: r.event, head_branch: r.head_branch, head_sha: r.head_sha, created_at: r.created_at, status: r.status ?? "completed" }));
       return resp({ total_count: total + (page > 1 ? totalShift : 0), workflow_runs: slice });
@@ -200,7 +210,8 @@ test("P18LB.8 (F03): paginação até total_count e validação integral; trunca
   assert.equal((await collectHistory({ ...C, fetchImpl: fakeApi({ runs: [mkRun({ attempt: 2 })], jobsOf: (r) => r.jobs.map((j, i) => ({ id: i, run_id: r.id, run_attempt: 1, head_sha: r.head_sha, ...j })) }) })).reason, "job_invalido", "[P18LB.8] job de outra tentativa (reexecução)");
   assert.equal((await collectHistory({ ...C, fetchImpl: fakeApi({ runs: [mkRun()], jobsOf: (r) => r.jobs.map((j, i) => ({ id: i, run_id: 999, run_attempt: r.run_attempt, head_sha: r.head_sha, ...j })) }) })).reason, "job_invalido", "[P18LB.8] job de outro run");
   assert.equal((await collectHistory({ ...C, fetchImpl: async () => ({ status: 503, text: async () => "" }) })).reason, "http_503", "[P18LB.8] API indisponível");
-  assert.equal((await collectHistory({ ...C, fetchImpl: async () => ({ status: 200, text: async () => "{\"x\":1}" }) })).reason, "resposta_invalida");
+  assert.equal((await collectHistory({ ...C, fetchImpl: async () => ({ status: 200, headers: { get: (k) => (k === "date" ? new Date(NOW).toUTCString() : null) }, text: async () => "{\"x\":1}" }) })).reason, "resposta_invalida");
+  assert.equal((await collectHistory({ ...C, fetchImpl: async () => ({ status: 200, headers: { get: () => null }, text: async () => "{\"total_count\":0,\"workflow_runs\":[]}" }) })).reason, "sem_data_do_github", "[P18LB.8] sem relógio do GitHub = indisponível");
   assert.equal((await collectHistory({ ...C, token: "" })).reason, "sem_token_ou_repo");
   // A execução atual (em andamento) entra; outras em andamento ficam de fora.
   const cur = mkRun({ id: 77, min: 2 }); cur.status = "in_progress";
@@ -244,4 +255,39 @@ test("P18LB.10: workflow — passo de prova com id; job prazo depois do live, co
   assert.equal(r.status, 1, "[P18LB.10] saída 1");
   assert.match(r.stdout, /P18_PRAZO decisao=INDISPONIVEL historico=indisponivel:sem_token_ou_repo/);
   assert.equal(await expectedBundleSha256("."), BUNDLE, "[P18LB.10] hash esperado do código inteiro da função");
+});
+
+test("P18LB.11 (F06/F07): prova v1 não vale como v2; janela de busca cobre execução criada há > 26 h; relógio do GitHub; sem tolerância; tentativa atual", async () => {
+  // F06: passo v1 verde (critérios antigos) não é aprovação v2.
+  const v1 = mkRun({ live: { steps: [{ name: "P18 prova BRL oficial v1", conclusion: "success", completed_at: iso(29.5) }] } });
+  assert.deepEqual([classifyRun(v1, NOW).kind, classifyRun(v1, NOW).reason], ["sem_prova_brl", "passo_prova_ausente"], "[P18LB.11] prova v1 rejeitada");
+  assert.equal(deadlineStatus(H([v1]), NOW).decision, "EXPIRADO", "[P18LB.11] só v1 no histórico = expirado");
+  assert.equal(PROOF_STEP, "P18 prova BRL oficial v2");
+  // F07: execução criada há 27 h, na fila por 4 h, prova há 23 h → válida e dentro da janela de busca.
+  const late = mkRun({ id: 3, min: 27 * 60, live: { started_at: iso(23 * 60 + 1), completed_at: iso(23 * 60 - 1), steps: [proofStep("success", 23 * 60)] } });
+  assert.deepEqual([deadlineStatus(H([late]), NOW).decision, deadlineStatus(H([late]), NOW).last_pass_at], ["OK", iso(23 * 60)], "[P18LB.11] criada > 26 h, prova < 24 h");
+  const calls = [];
+  const f = fakeApi({ runs: [late] }); const fx = async (u, init) => { calls.push(u); return f(u, init); };
+  const h = await collectHistory({ repo: "o/r", token: "t", now: NOW, fetchImpl: fx });
+  assert.equal(h.runs.length, 1, "[P18LB.11] a coleta traz a execução de 27 h");
+  const since = new URL(calls[0]).searchParams.get("created");
+  assert.equal(since, ">=" + new Date(NOW - 54 * 3600 * 1000).toISOString().slice(0, 19) + "Z", "[P18LB.11] janela = 24 h de validade + 30 h de vida máxima da execução");
+  // Prova além de created_at + 30 h: fora da janela da execução.
+  const tooLate = mkRun({ id: 4, min: 32 * 60, live: { started_at: iso(32 * 60 - 1), completed_at: iso(60 - 2), steps: [proofStep("success", 60)] } });
+  assert.equal(classifyRun(tooLate, NOW).reason, "prova_fora_da_janela_da_execucao");
+  // Relógio: decisão pelo Date do GitHub, não pelo runner; relógio ausente ou muito divergente = indisponível.
+  const edge = mkRun({ id: 5, min: 24 * 60 + 2.5, live: { started_at: iso(24 * 60 + 2), completed_at: iso(24 * 60 - 0.1), steps: [proofStep("success", 24 * 60)] } });
+  assert.equal(deadlineStatus(H([edge]), NOW + 5 * 60000).decision, "OK", "[P18LB.11] runner 5 min adiantado não expira: vale o relógio do GitHub (exatamente 24 h)");
+  assert.equal(deadlineStatus({ ...H([edge]), server_now: "x" }, NOW).reason, "relogio_do_github_invalido");
+  assert.equal(deadlineStatus(H([edge]), NOW + 11 * 60000).reason, "relogio_do_github_invalido", "[P18LB.11] divergência > 10 min");
+  assert.equal(deadlineStatus({ ...H([edge]), server_now: new Date(NOW + 1000).toISOString().replace(/\.\d{3}Z$/, "Z") }, NOW).decision, "EXPIRADO", "[P18LB.11] 24 h + 1 s no relógio do GitHub");
+  // Datas do job.
+  assert.equal(classifyRun(mkRun({ live: { started_at: iso(40) } }), NOW).reason, "job_datas_invalidas", "[P18LB.11] job iniciado antes da criação");
+  assert.equal(classifyRun(mkRun({ live: { started_at: iso(29), completed_at: iso(30) } }), NOW).reason, "job_datas_invalidas", "[P18LB.11] fim antes do início");
+  assert.equal(classifyRun(mkRun({ live: { started_at: null } }), NOW).reason, "job_datas_invalidas", "[P18LB.11] sem início");
+  // Identidade da tentativa atual.
+  const cur = mkRun({ id: 9, attempt: 2, min: 5 });
+  assert.equal(deadlineStatus(H([cur], 9, 2), NOW).decision, "OK");
+  assert.equal(deadlineStatus(H([cur], 9, 1), NOW).reason, "tentativa_atual_divergente", "[P18LB.11] tentativa atual diferente da lida");
+  assert.equal(deadlineStatus({ ...H([cur], 9), current_run_attempt: null }, NOW).reason, "tentativa_atual_divergente");
 });
