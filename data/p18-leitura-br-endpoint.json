@@ -1,0 +1,11 @@
+{
+  "url": "https://ddbxmwkxfuijagyfgxmd.supabase.co/functions/v1/p18-leitura-br",
+  "project_ref": "ddbxmwkxfuijagyfgxmd",
+  "project_name": "zevanory-p18-leitura",
+  "region": "sa-east-1",
+  "organization": "ZEVANORY (Free, conta zevanory@gmail.com)",
+  "published_from_commit": "68e72335cd9693dba80ae86018a214cb8dc3eda6",
+  "published_file_sha256": "5d57c22c07548b94a296caf7304e912ec97af9879b1ddd765647fcf6141a702c",
+  "verify_jwt": false,
+  "published_at": "2026-11-29T15:23:21Z"
+}
