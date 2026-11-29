@@ -13,7 +13,7 @@ test("without evidence nothing counts as autonomous", () => {
 
 test("fresh evidence proves, stale does not; reserved acts never enter the denominator", () => {
   const ctx = {
-    byDay: { "2026-10-13": { bluesky: { status: "publicado", at: "2026-10-13T10:00:00Z" }, blog: { status: "publicado", at: "2026-10-11T10:00:00Z" } } },
+    byDay: { "2026-10-13": { bluesky: { status: "publicado", at: "2026-10-13T10:00:00Z" }, blog: { status: "publicado", at: "2026-10-09T00:00:00Z" } } }, // 84 h antes: fora da janela da agenda (80 h)
     runs: [{ path: ".github/workflows/indexnow-submit.yml", event: "schedule", conclusion: "success", created_at: "2026-10-13T09:40:00Z" }, { path: ".github/workflows/indexnow-submit.yml", event: "workflow_dispatch", conclusion: "success", created_at: "2026-10-13T11:00:00Z" }],
     funnelAt: "2026-10-13T11:30:00Z",
     buyFlow: [{ state: "checkout" }], hotmart: [{ http: 200, blockedText: false }], probes: [{ ok: true }],
@@ -25,6 +25,11 @@ test("fresh evidence proves, stale does not; reserved acts never enter the denom
   assert.equal(p.contracts.eligible, false);
   assert.equal(r.eligible, inv.processes.filter((x) => x.eligible).length);
   assert.equal(r.dependencies[0].impact, "high");
+  // Agenda do blog seg/qua/sex: a publicação de sexta prova o processo no sábado e no domingo (até 80 h), não depois.
+  const fri = (at) => evaluateInventory(inv, { byDay: { "2026-10-09": { blog: { status: "publicado", at } } } }, now).processes.find((x) => x.id === "blog").proven;
+  assert.equal(fri("2026-10-10T10:00:00Z"), true, "[INV.blog] 50 h depois, dentro da agenda");
+  assert.equal(fri("2026-10-10T04:00:00Z"), true, "[INV.blog] 80 h exatas");
+  assert.equal(fri("2026-10-10T03:59:00Z"), false, "[INV.blog] além de 80 h");
 });
 
 test("dispatcher (workflow_run), panel live proof and backup prove only with a successful autonomous run", () => {
@@ -40,7 +45,8 @@ test("dispatcher (workflow_run), panel live proof and backup prove only with a s
   assert.equal(p.backup.proven, false); // a manual run is not autonomy
   const ok = evaluateInventory(inv, { runs: [run("panel:.github/workflows/command-center-live-proof.yml", "schedule", "success")], backup: { ok: true, finishedAt: "2026-10-13T05:10:00Z", restore: { neon: { ok: 9 }, kv: { verified: 40 } } } }, now);
   const q = Object.fromEntries(ok.processes.map((x) => [x.id, x]));
-  assert.equal(q.backup.proven, true); assert.equal(q["live-proof"].proven, true);
+  // A prova diária do painel foi apagada (05/11): o processo é "partial" e nunca conta, nem com execução verde (fail-closed).
+  assert.equal(q.backup.proven, true); assert.equal(q["live-proof"].proven, false); assert.equal(q["live-proof"].state, "partial");
   const bad = evaluateInventory(inv, { backup: { ok: false, finishedAt: "2026-10-13T05:10:00Z" } }, now);
   assert.equal(bad.processes.find((x) => x.id === "backup").proven, false); // a backup whose restore did not match never counts
 });

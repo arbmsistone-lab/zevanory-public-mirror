@@ -19,14 +19,15 @@
       "id": "blog",
       "area": "Aquisição",
       "agent": "Motor Editorial",
-      "name": "Artigo diário no blog",
+      "name": "Artigo do blog na agenda (seg/qua/sex)",
       "eligible": true,
       "state": "autonomous",
       "evidence": {
         "type": "publication",
         "channel": "blog",
-        "maxAgeHours": 30
-      }
+        "maxAgeHours": 80
+      },
+      "note": "Prova: publicação confirmada pelo provedor dentro da agenda do Plano Mestre (seg/qua/sex). Janela de 80 h = maior intervalo da agenda (sexta → segunda, 72 h) + 8 h de folga; com 30 h o processo aparecia sem prova em todo sábado, domingo, terça e quinta mesmo publicando 100% (29/11/2026)."
     },
     {
       "id": "telegram",
@@ -312,13 +313,14 @@
       "agent": "Controle de Qualidade",
       "name": "Prova diária do painel em produção (sem corte, sem sobreposição)",
       "eligible": true,
-      "state": "autonomous",
+      "state": "partial",
       "evidence": {
         "type": "workflow",
         "workflow": "command-center-live-proof.yml",
         "maxAgeHours": 30
       },
-      "note": "Roda no repositório do painel; só conta quando a prova diária passa sem nenhuma falha."
+      "note": "O workflow de prova diária command-center-live-proof.yml foi APAGADO do repositório do painel depois de falhar de 31/10 a 04/11 (4 falhas de layout: publicações em 1024x768 e governança/Qualidade em 390x844). Sem prova ativa, não é autônomo comprovado (29/11/2026).",
+      "dependency": "Reinstalar a prova diária do painel e corrigir as 4 falhas de layout (as mesmas do PED runtime \"Qualidade no celular\")."
     },
     {
       "id": "contracts",

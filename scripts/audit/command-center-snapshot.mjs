@@ -453,6 +453,16 @@ export async function main() {
   const usageToday = (await kvGet("zpc:usage:v1:" + new Date(now).toISOString().slice(0, 10))) || {};
   const GUARDS = { youtube_units: 8500, gemini_tts_calls: 40 };
   const costs = providersDef ? { rule: providersDef.rule, incrementalCostBRL: 0, usageAt: usageToday.updatedAt || null, providers: providersDef.providers.map((p) => ({ ...p, usedToday: p.usageField ? Number(usageToday[p.usageField]) || 0 : null, guard: p.usageField ? GUARDS[p.usageField] ?? null : null })) } : null;
+  // Decisão comercial vigente (links diretos da Hotmart com a vitrine fechada): só vale se o verificador da P18 a validar
+  // contra a lista fechada; inválida ou ausente => null (regra antiga, fail-closed: kit aceitando com vendas fechadas = P0).
+  let directAuthorized = null;
+  try {
+    const { validateDirectAuthorization } = await import("../b0/p18-commercial.mjs");
+    const d = JSON.parse(readFileSync(new URL("../../data/p18-hotmart-direct-authorization.json", import.meta.url), "utf8"));
+    const allow = JSON.parse(readFileSync(new URL("../../data/p18-commercial-allowlist.json", import.meta.url), "utf8"));
+    validateDirectAuthorization(d, allow);
+    directAuthorized = d.products.map((x) => x.slug);
+  } catch { directAuthorized = null; }
   let inventoryDef = null;
   try { inventoryDef = JSON.parse(readFileSync(new URL("../../data/process-inventory.json", import.meta.url), "utf8")); } catch {}
   const market = await kvGet("zpc:market:v1:weekly");
@@ -464,7 +474,7 @@ export async function main() {
   const isolatedBeat = await kvGet("zpc:cron:v1:isolated");
   const funnelBeat = await kvGet("zpc:cron:v1:funnel");
   const nurtureBeat = await kvGet("zpc:cron:v1:nurture");
-  const inventory = evaluateInventory(inventoryDef, { support, voiceEval, backup, cronBeats: [cronBeat, isolatedBeat, funnelBeat, nurtureBeat].filter(Boolean), marketAt: market?.generatedAt || null, byDay: pubs.byDay, runs: runs || [], funnelAt: funnel?.generatedAt || null, buyFlow, hotmart, salesOpen, hotmartOpen, probes: [health, site, control] }, now);
+  const inventory = evaluateInventory(inventoryDef, { support, voiceEval, backup, cronBeats: [cronBeat, isolatedBeat, funnelBeat, nurtureBeat].filter(Boolean), marketAt: market?.generatedAt || null, byDay: pubs.byDay, runs: runs || [], funnelAt: funnel?.generatedAt || null, buyFlow, hotmart, salesOpen, hotmartOpen, directAuthorized, probes: [health, site, control] }, now);
   const experiments = evaluateExperiments(registry, { videos, productDaily: funnel?.productDaily || {}, campaigns: funnel?.topCampaigns || [] }, now);
 
   // Reach history: one point per local day (latest of the day wins), 120 days.
@@ -499,7 +509,7 @@ export async function main() {
   const grossKnown = (c, m) => (knownCount(m).value == null ? null : knownCount(m).lowerBound ? null : c.grossCents);
   const salesGoal = (base, value, m) => ({ ...base, current: value, integrityClass: m.integrityClass, lowerBound: knownCount(m).lowerBound, source: m.source });
   const postback = await readHotmartPostback({get:async key=>{const r=await kvApi("values/"+encodeURIComponent(key));if(r.status===404)return null;if(!r.ok)throw Error("postback_read_failed");return r.text();}});
-  const hotmartLock = hotmartLockState(hotmart, salesOpen, hotmartOpen);
+  const hotmartLock = hotmartLockState(hotmart, salesOpen, hotmartOpen, directAuthorized);
   const hotmartMode = salesOpen === false && hotmartOpen === true;
   if (hotmartLock.severity === "P0") console.log("::error title=P0_HOTMART_BYPASS::" + JSON.stringify({ accepting: hotmartLock.accepting, leaking: hotmartLock.leaking || hotmartLock.accepting, salesOpen, hotmartOpen }));
 
