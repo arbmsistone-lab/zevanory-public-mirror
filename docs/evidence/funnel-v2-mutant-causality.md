@@ -21,7 +21,7 @@ Contraprovas (`tests/test_mutants_funnel_v2_classifier.py`, Node real): primári
 - Casos em que a asserção mais óbvia NÃO é a que falha e a primária foi escolhida rastreando o código antes de rodar: Z9 → [FU16.3] (a definição com o link é publicada no snapshot, varrido antes do arquivo-fonte em [FU16.4]); F1 → [FU01.1] (o total vem antes do contador ignoredNonOwnProvider [FU01.4]); F3 → [FU02.3] (o caso sales=null aparece antes do noPostback [FU02.8]); F13 → [FU12.4] (contagem dupla no POST com sessão criada, antes do caso 503 [FU12.5]); Z6 → [FU17.1] (o emissor no código é afirmado antes do GET comportamental [FU17.2]).
 - Contraprova real em tests/test_mutants_funnel_v2_classifier.py: o mesmo mutante Z9 com primária [FU16.4] (a escolha ingênua) é classificado INCONCLUSIVE.
 
-## Suíte unitária (`tests/funnel-counting.test.mjs`, 22 testes) — 41 mutantes
+## Suíte unitária (`tests/funnel-counting.test.mjs`, 23 testes) — 41 mutantes
 
 | mutant | change | primary | justification | counter-proof |
 |---|---|---|---|---|
