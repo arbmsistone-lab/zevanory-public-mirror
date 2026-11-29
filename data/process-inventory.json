@@ -236,12 +236,17 @@
       "agent": "Motor de Conteúdo Pronto",
       "name": "Geração mensal do Conteúdo Pronto para assinantes",
       "eligible": true,
-      "state": "awaiting_event",
+      "state": "retired",
       "evidence": {
         "type": "none"
       },
       "note": "Automática, ainda sem assinante para comprovar.",
-      "dependency": "Só pode ser provada com o primeiro assinante real do Conteúdo Pronto."
+      "dependency": "Só pode ser provada com o primeiro assinante real do Conteúdo Pronto.",
+      "retired": {
+        "since": "2026-11-25",
+        "decision": "Conteúdo Pronto fora da fase 1 (DEC-04, NC-015/016); checkout encerrado na Hotmart (049) e rota /assinar retirada (404), conferidos pela P18 em 29/11/2026.",
+        "approval": "APROVADA pelo proprietário em 29/11/2026 (ORDEM MESTRE DE EXECUÇÃO — RODADA 2, item 3: \"retirada do Conteúdo Pronto e da voz no WhatsApp do inventário (cdf6aa32), preservando histórico e justificativa\")"
+      }
     },
     {
       "id": "support",
@@ -368,13 +373,18 @@
       "agent": "Atendimento",
       "name": "Áudio recebido e resposta por voz no WhatsApp",
       "eligible": true,
-      "state": "autonomous",
+      "state": "retired",
       "impact": "medium",
       "evidence": {
         "type": "voice_eval",
         "maxAgeHours": 192
       },
-      "note": "Prova semanal ponta a ponta nos modelos de produção: áudio entendido, resposta correta, voz inteligível e voz reserva funcionando."
+      "note": "Prova semanal ponta a ponta nos modelos de produção: áudio entendido, resposta correta, voz inteligível e voz reserva funcionando.",
+      "retired": {
+        "since": "2026-11-25",
+        "decision": "WhatsApp aposentado em definitivo (runtime: whatsapp_mode=disabled_permanent, whatsapp_state=retired, meta_account_permanently_disabled). A prova voice-eval falha por limite do provedor gratuito de voz (HTTP 429) num canal que não existe mais.",
+        "approval": "APROVADA pelo proprietário em 29/11/2026 (ORDEM MESTRE DE EXECUÇÃO — RODADA 2, item 3: \"retirada do Conteúdo Pronto e da voz no WhatsApp do inventário (cdf6aa32), preservando histórico e justificativa\")"
+      }
     }
   ]
 }
