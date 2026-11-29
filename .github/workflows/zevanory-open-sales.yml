@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: 'Exact owner order: LIBERAR VENDAS'
+        description: 'Exact owner order: LIBERAR VENDAS (hotmart/completo) or ATIVAR LINKS DIRETOS (direto)'
         required: true
         type: string
       ref:
@@ -16,11 +16,11 @@ on:
         default: true
         type: boolean
       channel:
-        description: 'hotmart = Nível 1 (só a compra pela Hotmart); completo = interruptor completo com checkout próprio'
+        description: 'hotmart = Nível 1 (só a compra pela Hotmart); direto = C1, links diretos autorizados com a vitrine fechada (frase ATIVAR LINKS DIRETOS); completo = interruptor completo com checkout próprio'
         required: true
         default: hotmart
         type: choice
-        options: [hotmart, completo]
+        options: [hotmart, direto, completo]
       products:
         description: 'Só para hotmart (D12): slugs liberados, separados por vírgula (ex.: ia-na-pratica). Obrigatório no modo hotmart'
         required: false
@@ -59,6 +59,7 @@ jobs:
           set -euo pipefail
           case "$CHANNEL" in
             hotmart) ACTION=open-hotmart ;;
+            direto) ACTION=open-direct ;;
             completo) ACTION=open ;;
             *) echo '::error::CHANNEL_VALUE_INVALID'; exit 1 ;;
           esac

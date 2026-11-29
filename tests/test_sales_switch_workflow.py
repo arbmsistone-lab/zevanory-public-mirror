@@ -164,10 +164,13 @@ class SalesSwitchWorkflowTests(unittest.TestCase):
                 with contextlib.redirect_stdout(out):
                     mod.main()
         settings.assert_called_once()
-        # Modo Hotmart: o fechamento escreve as duas chaves (completo e Hotmart) no namespace F7.
-        self.assertEqual(write.call_count, 2)
+        # Modo Hotmart e C1: o fechamento escreve as três chaves (completo, Hotmart e links diretos) no namespace F7.
+        self.assertEqual(write.call_count, 3)
         self.assertEqual(write.call_args_list[1].kwargs, {"key": "sales:hotmart:v1"})
         self.assertEqual(write.call_args_list[1].args[:2], ("test-token", mod.EMERGENCY_CLOSE_NAMESPACE))
+        self.assertEqual(write.call_args_list[2].kwargs, {"key": "sales:direct:v1"})
+        self.assertEqual(write.call_args_list[2].args[:2], ("test-token", mod.EMERGENCY_CLOSE_NAMESPACE))
+        self.assertIs(write.call_args_list[2].args[2]["open"], False)
         token, namespace, record = write.call_args_list[0].args
         self.assertEqual(token, "test-token")
         self.assertEqual(namespace, mod.EMERGENCY_CLOSE_NAMESPACE)
@@ -210,6 +213,77 @@ class SalesSwitchWorkflowTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
+
+class DirectLinksSwitchTests(unittest.TestCase):
+    """C1 (29/11/2026): ativação controlada dos links diretos (sales:direct:v1) e desligamento de emergência."""
+    REF = "https://github.com/arbmsistone-lab/zevanory-public-mirror/issues/123"
+    KITS = ["combo-ia-vendas", "ia-na-pratica", "lucro-e-caixa", "negocio-completo", "vendas-na-pratica"]
+    def _run(self, full, hot, direct, canon=lambda: ("a" * 40, 1), confirm="ATIVAR LINKS DIRETOS"):
+        writes = []
+        env = {"CONFIRM": confirm, "ORDER_REF": self.REF, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/gh-pages"}
+        f, h, d = iter(full), iter(hot), iter(direct)
+        with patch.dict(os.environ, env), patch.object(sys, "argv", ["x", "open-direct"]), \
+             patch.object(mod, "cf_binding", return_value=("t", "n")), \
+             patch.object(mod, "production_sha_and_deploy", side_effect=canon), \
+             patch.object(mod, "public_sales_open", side_effect=lambda: next(f)), \
+             patch.object(mod, "public_hotmart_open", side_effect=lambda: next(h)), \
+             patch.object(mod, "public_direct_open", side_effect=lambda: next(d)), \
+             patch.object(mod, "await_status", side_effect=lambda expected, reader=None: (reader or mod.public_sales_open)().get("open") is expected), \
+             patch.object(mod, "kv_write", side_effect=lambda t, n, v, key=mod.KEY: writes.append((key, v))), \
+             contextlib.redirect_stdout(io.StringIO()):
+            try:
+                mod.main(); err = None
+            except Exception as e:
+                err = e
+        return err, writes
+    def test_direct_dry_run_needs_only_own_phrase_and_reference(self):
+        env = {**os.environ, "CONFIRM": "ATIVAR LINKS DIRETOS", "ORDER_REF": self.REF, "CLOUDFLARE_API_TOKEN": ""}
+        out = subprocess.run([sys.executable, str(SCRIPT), "open-direct", "--dry-run"], env=env, text=True, capture_output=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("OPEN_DIRECT_DRY_RUN=PASS_NO_KV_WRITE_NO_NETWORK", out.stdout)
+        self.assertIn("OPEN_DIRECT_PRODUCTS=" + ",".join(self.KITS), out.stdout)
+    def test_direct_other_phrases_or_reference_are_blocked(self):
+        for confirm, ref in (("LIBERAR VENDAS", self.REF), ("SIM", self.REF), ("ATIVAR LINKS DIRETOS", "https://evil.example/x/issues/1")):
+            env = {**os.environ, "CONFIRM": confirm, "ORDER_REF": ref}
+            out = subprocess.run([sys.executable, str(SCRIPT), "open-direct", "--dry-run"], env=env, text=True, capture_output=True)
+            self.assertNotEqual(out.returncode, 0); self.assertIn("OWNER_ORDER_CONFIRMATION_INVALID", out.stdout)
+    def test_direct_writes_only_the_direct_key_with_a_record_the_worker_accepts(self):
+        closed = {"open": False}; on = {"open": True, "products": self.KITS}
+        err, writes = self._run([closed, closed], [closed, closed], [closed, on, on])
+        self.assertIsNone(err, err)
+        self.assertEqual([k for k, _ in writes], ["sales:direct:v1"])
+        rec = writes[0][1]
+        # O próprio Worker (worker/hotmart-direct.mjs directRecordOpen) aceita o registro gravado.
+        js = "import { directRecordOpen } from './worker/hotmart-direct.mjs'; process.stdout.write(String(directRecordOpen(" + json.dumps(rec) + ")));"
+        out = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(out.stdout, "true", out.stderr)
+    def test_direct_refuses_when_site_switches_are_open_or_unreadable(self):
+        closed = {"open": False}
+        for full, hot in (([{"open": True}], [closed]), ([closed], [{"open": True}]), ([], [closed])):
+            err, writes = self._run(full, hot, [closed])
+            self.assertIsNotNone(err); self.assertEqual(writes, [])
+    def test_direct_requires_canonical_deploy(self):
+        def no_deploy(): raise RuntimeError("CENTRAL_DEPLOY_NOT_SUCCESS_ON_CANONICAL_SHA")
+        err, writes = self._run([{"open": False}], [{"open": False}], [{"open": False}], canon=no_deploy)
+        self.assertIn("CENTRAL_DEPLOY", str(err)); self.assertEqual(writes, [])
+    def test_direct_rolls_back_on_product_mismatch_or_site_opening(self):
+        closed = {"open": False}; on = {"open": True, "products": self.KITS}
+        for direct, full in (([closed, on, {"open": True, "products": self.KITS + ["conteudo-pronto"]}], [closed, closed]), ([closed, on, on], [closed, {"open": True}])):
+            err, writes = self._run(full, [closed, closed], direct)
+            self.assertIsNotNone(err)
+            self.assertEqual([k for k, _ in writes], ["sales:direct:v1", "sales:direct:v1"])
+            self.assertEqual(writes[-1][1]["open"], False)
+    def test_emergency_close_also_turns_direct_links_off_first(self):
+        writes = []
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/gh-pages"}
+        with patch.dict(os.environ, env), patch.object(sys, "argv", ["x", "close"]), \
+             patch.object(mod, "close_binding", return_value=("t", "n")), \
+             patch.object(mod, "await_status", return_value=True), \
+             patch.object(mod, "kv_write", side_effect=lambda t, n, v, key=mod.KEY: writes.append((key, v))), \
+             contextlib.redirect_stdout(io.StringIO()):
+            mod.main()
+        self.assertEqual([k for k, _ in writes], ["sales:open:v1", "sales:hotmart:v1", "sales:direct:v1"])
+        self.assertEqual(writes[2][1]["open"], False)
 
 class DeployLookupRegression(unittest.TestCase):
     def test_deploy_lookup_is_workflow_scoped_and_read_cap_is_large(self):

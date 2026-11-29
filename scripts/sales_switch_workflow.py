@@ -15,6 +15,12 @@ REPO = "arbmsistone-lab/zevanory-public-mirror"
 CF_ACCOUNT = "1b26415802588185a86c1d4d3ebf5bdb"
 KEY = "sales:open:v1"
 HOTMART_KEY = "sales:hotmart:v1"  # roteiro v5.0 Nível 1: abre só a compra pela Hotmart
+# C1 (29/11/2026): links diretos autorizados da Hotmart com a vitrine e o checkout próprio FECHADOS. Registro lido por
+# worker/hotmart-direct.mjs (directRecordOpen): open=true, at ISO, by, decision >= 10 caracteres. Frase própria.
+DIRECT_KEY = "sales:direct:v1"
+DIRECT_PHRASE = "ATIVAR LINKS DIRETOS"
+DIRECT_AUTH = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "p18-hotmart-direct-authorization.json"), encoding="utf-8"))
+DIRECT_SLUGS = sorted(p["slug"] for p in DIRECT_AUTH.get("products", []))
 # D12 (19/11/2026): o modo Hotmart abre POR PRODUTO. Fonte única dos 5 kits: data/p18-commercial-allowlist.json.
 HOTMART_KIT_SLUGS = tuple(
     p["slug"] for p in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "p18-commercial-allowlist.json"), encoding="utf-8"))["products"]
@@ -173,6 +179,10 @@ def public_hotmart_open():
     return json.loads(request(ROOT + "/api/sales/hotmart-status"))
 
 
+def public_direct_open():
+    return json.loads(request(ROOT + "/api/sales/direct-status"))
+
+
 def await_status(expected, reader=None):
     # 11 GET reads at 0..50 s; bound < 60 s, account for the 10 s worker cache.
     reader = reader or public_sales_open
@@ -187,9 +197,48 @@ def await_status(expected, reader=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["open", "open-hotmart", "close"])
+    parser.add_argument("action", choices=["open", "open-hotmart", "open-direct", "close"])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.action == "open-direct":
+        # C1: só a frase própria do proprietário e a referência escrita. Exige o deploy central bem-sucedido do SHA
+        # canônico (que tem /api/sales/direct-status), o interruptor completo e o modo Hotmart do site FECHADOS antes e
+        # depois, e a lista pública de kits = exatamente a autorização canônica; qualquer divergência reverte.
+        confirm = os.environ.get("CONFIRM", "")
+        ref = os.environ.get("ORDER_REF", "")
+        if confirm != DIRECT_PHRASE or not validate_ref(ref):
+            raise RuntimeError("OWNER_ORDER_CONFIRMATION_INVALID")
+        if len(DIRECT_SLUGS) != 5:
+            raise RuntimeError("DIRECT_AUTHORIZATION_NOT_5_KITS")
+        if args.dry_run:
+            annotate("OPEN_DIRECT_PRODUCTS", ",".join(DIRECT_SLUGS))
+            annotate("OPEN_DIRECT_DRY_RUN", "PASS_NO_KV_WRITE_NO_NETWORK")
+            return
+        sha, deploy_run = production_sha_and_deploy()
+        annotate("OPEN_DIRECT_DEPLOY_SHA", sha)
+        annotate("OPEN_DIRECT_DEPLOY_RUN", deploy_run)
+        if public_sales_open().get("open") is not False:
+            raise RuntimeError("FULL_SWITCH_NOT_CONFIRMED_CLOSED_BEFORE_DIRECT")
+        if public_hotmart_open().get("open") is not False:
+            raise RuntimeError("HOTMART_SITE_NOT_CONFIRMED_CLOSED_BEFORE_DIRECT")
+        if public_direct_open().get("open") is not False:
+            raise RuntimeError("DIRECT_NOT_CONFIRMED_CLOSED_BEFORE_OPEN")
+        token, ns = cf_binding()
+        record = {"open": True, "at": ISO(), "by": "proprietario", "decision": DIRECT_PHRASE + " " + ref, "ref": ref}
+        kv_write(token, ns, record, key=DIRECT_KEY)
+        try:
+            if not await_status(True, public_direct_open):
+                raise RuntimeError("OPEN_DIRECT_NOT_OBSERVED_WITHIN_60_SECONDS")
+            if sorted(public_direct_open().get("products") or []) != DIRECT_SLUGS:
+                raise RuntimeError("OPEN_DIRECT_PRODUCTS_MISMATCH")
+            if public_sales_open().get("open") is not False or public_hotmart_open().get("open") is not False:
+                raise RuntimeError("SITE_SWITCH_OPEN_AFTER_DIRECT")
+            annotate("OPEN_DIRECT", "PASS")
+        except Exception:
+            kv_write(token, ns, {"open": False, "at": ISO(), "by": "rollback"}, key=DIRECT_KEY)
+            annotate("OPEN_DIRECT_ROLLBACK", "CLOSED_ON_VERIFICATION_ERROR")
+            raise
+        return
     if args.action == "open-hotmart":
         # Nível 1 Hotmart-only: só a frase do proprietário e a referência escrita. Não exige o preflight
         # nem as provas do Mercado Pago (checkout próprio continua fechado em sales:open:v1).
@@ -280,6 +329,9 @@ def main():
         # Fecha também o canal Hotmart; a escrita vem antes de qualquer leitura e nunca é condicionada.
         kv_write(token, ns, {"enabled": False, "at": ISO(), "by": "owner-close"}, key=HOTMART_KEY)
         annotate("CLOSE_HOTMART_KV", "ENABLED_FALSE")
+        # C1: o fechamento de emergência desliga também os links diretos, incondicionalmente e antes de qualquer leitura.
+        kv_write(token, ns, {"open": False, "at": ISO(), "by": "owner-close"}, key=DIRECT_KEY)
+        annotate("CLOSE_DIRECT_KV", "OPEN_FALSE")
         if not await_status(False):
             raise RuntimeError("CLOSE_SALES_STATUS_NOT_OBSERVED_WITHIN_60_SECONDS")
         try:
@@ -289,6 +341,12 @@ def main():
             hotmart_closed = error.code == 404
         if not hotmart_closed:
             raise RuntimeError("CLOSE_HOTMART_STATUS_NOT_OBSERVED_WITHIN_60_SECONDS")
+        try:
+            direct_closed = await_status(False, public_direct_open)
+        except urllib.error.HTTPError as error:
+            direct_closed = error.code == 404  # Worker anterior à C1: não há link direto para fechar
+        if not direct_closed:
+            raise RuntimeError("CLOSE_DIRECT_STATUS_NOT_OBSERVED_WITHIN_60_SECONDS")
         annotate("CLOSE_SALES", "PASS")
 
 
