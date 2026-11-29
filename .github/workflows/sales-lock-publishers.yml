@@ -50,12 +50,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: C1 links diretos e lead (exatamente 10)
+      - name: C1 links diretos e lead (exatamente 11)
         run: |
           set -euo pipefail
           node --test tests/hotmart-direct.test.mjs < /dev/null | tee c1.txt
-          grep -qx '# tests 10' c1.txt
-          grep -qx '# pass 10' c1.txt
+          grep -qx '# tests 11' c1.txt
+          grep -qx '# pass 11' c1.txt
           grep -qx '# fail 0' c1.txt
       - name: Testes (exatamente 9)
         run: |

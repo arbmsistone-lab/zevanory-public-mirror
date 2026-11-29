@@ -228,3 +228,29 @@ test("C1.10 interruptor C1 desligado (ou vendas completas abertas) bloqueia todo
     assert.doesNotMatch(await r.text(), /href="https:\/\/pay\.hotmart\.com/, "[C1.10.7] " + path);
   }
 });
+
+test("C1.11 métricas indisponíveis não impedem a compra legítima; a validação comercial continua obrigatória", async () => {
+  const { default: worker } = await import("../worker/sales-public-worker.mjs");
+  const on = { open: true, products: KITS };
+  const CANON = "https://pay.hotmart.com/L107979973K?off=ksb5di36&src=bluesky";
+  // Serviço de métricas fora do ar de 4 formas: exceção, 500, resposta pendurada e waitUntil quebrado.
+  const modes = {
+    excecao: async () => { throw new TypeError("metrics down"); },
+    http_500: async () => new Response("x", { status: 500 }),
+    pendurada: () => new Promise(() => {}),
+  };
+  for (const [nome, hit] of Object.entries(modes)) {
+    const base = salesEnv({ direct: on }).env;
+    const env = { ...base, CORE: { fetch: (u, i) => (String(u).startsWith("https://funnel.internal/hit") ? hit() : base.CORE.fetch(u, i)) } };
+    const c = ctx();
+    const r = await Promise.race([worker.fetch(req("/hotmart/lucro-e-caixa/ir?utm_source=bluesky"), env, c), new Promise((res) => setTimeout(() => res("timeout"), 3000))]);
+    assert.notEqual(r, "timeout", "[C1.11.1] a resposta não espera as métricas: " + nome);
+    assert.equal(r.status, 302, "[C1.11.2] " + nome); assert.equal(r.headers.get("location"), CANON, "[C1.11.3] " + nome);
+  }
+  { const env = salesEnv({ direct: on }).env; const r = await worker.fetch(req("/hotmart/lucro-e-caixa/ir?utm_source=bluesky"), env, { waitUntil: () => { throw new Error("waitUntil indisponível"); } });
+    assert.equal(r.status, 302, "[C1.11.4] waitUntil quebrado não barra a compra"); }
+  // A validação comercial NÃO é dispensada: sem a leitura do interruptor (núcleo fora do ar) não há link direto.
+  const down = { ...salesEnv({ direct: on }).env, CORE: { fetch: async () => { throw new TypeError("core down"); } } };
+  const r = await worker.fetch(req("/hotmart/lucro-e-caixa/ir?utm_source=bluesky"), down, ctx());
+  assert.doesNotMatch(r.headers.get("location") || "", /pay\.hotmart\.com/, "[C1.11.5] núcleo indisponível = fechado (falha fechada)");
+});
