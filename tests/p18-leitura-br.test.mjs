@@ -7,7 +7,8 @@ import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readTextNormalized } from "./helpers/text.mjs";
 import { leituraBr, closedByRedirect, LEITURA_SCHEMA } from "../scripts/p18/edge/leitura-br.mjs";
-import { build, OUT } from "../scripts/p18/edge/build.mjs";
+import { build, OUT, BUNDLE_MARK } from "../scripts/p18/edge/build.mjs";
+import { createHash } from "node:crypto";
 
 const allow = JSON.parse(readFileSync("data/p18-commercial-allowlist.json", "utf8"));
 const direct = JSON.parse(readFileSync("data/p18-hotmart-direct-authorization.json", "utf8"));
@@ -79,7 +80,7 @@ test("P18BR.3: Conteúdo Pronto aberto ou salto para fora da lista reprova; salt
 
 test("P18BR.4: resposta só com os campos da prova (sem HTML, sem cookie, sem dado de comprador)", async () => {
   const r = await leituraBr({ allow, direct, fetchImpl: fakeFetch(), region: "sa-east-1", verifier: { verifier_sha256: "x" } });
-  assert.deepEqual(Object.keys(r).sort(), ["conteudo_pronto", "finished_at", "kits", "region", "schema", "started_at", "verdict", "verifier"]);
+  assert.deepEqual(Object.keys(r).sort(), ["conteudo_pronto", "finished_at", "function", "kits", "region", "schema", "started_at", "verdict", "verifier"]);
   for (const k of r.kits) assert.deepEqual(Object.keys(k).sort(), ["at", "cash_price", "currencies_seen", "currency", "expected_brl", "http", "offer", "product", "reason", "slug", "structured", "verdict"]);
   assert.deepEqual(Object.keys(r.conteudo_pronto).sort(), ["at", "closed", "evidence", "http", "reason", "slug", "verdict"]);
   const s = JSON.stringify(r);
@@ -103,13 +104,16 @@ test("P18BR.5: função publicada = saída exata do gerador (regras do verificad
   // Roda o arquivo gerado com um Deno falso: GET → 200 JSON; POST → 405; parâmetro → 400.
   const d = mkdtempSync(join(tmpdir(), "p18br-")); copyFileSync(OUT, join(d, "fn.mjs"));
   let handler = null;
-  globalThis.Deno = { serve: (h) => { handler = h; }, env: { get: (k) => (k === "SB_REGION" ? "sa-east-1" : undefined) } };
+  globalThis.Deno = { serve: (h) => { handler = h; }, env: { get: (k) => ({ SB_REGION: "sa-east-1", SUPABASE_URL: "https://abcdefghijklmnopqrst.supabase.co" })[k] } };
   const realFetch = globalThis.fetch; globalThis.fetch = fakeFetch();
   try {
     await import(pathToFileURL(join(d, "fn.mjs")).href);
     const ok = await handler(new Request("https://x.supabase.co/functions/v1/p18-leitura-br"));
     const j = await ok.json();
     assert.deepEqual([ok.status, j.verdict, j.region, j.verifier.verifier_sha256], [200, "PASS", "sa-east-1", meta.verifier_sha256], "[P18BR.5] GET");
+    // Integridade do arquivo INTEIRO da função: o hash publicado = sha256 do arquivo gerado com o marcador.
+    assert.deepEqual(j.function, { bundle_sha256: meta.bundle_sha256, project_ref: "abcdefghijklmnopqrst" }, "[P18BR.5] identidade da função");
+    assert.equal(createHash("sha256").update(out.replace(meta.bundle_sha256, BUNDLE_MARK)).digest("hex"), meta.bundle_sha256, "[P18BR.5] bundle_sha256 recalculável do arquivo");
     assert.equal((await handler(new Request("https://x.supabase.co/functions/v1/p18-leitura-br", { method: "POST", body: "{}" }))).status, 405, "[P18BR.5] só GET");
     assert.equal((await handler(new Request("https://x.supabase.co/functions/v1/p18-leitura-br?url=https://evil"))).status, 400, "[P18BR.5] sem parâmetros");
   } finally { globalThis.fetch = realFetch; delete globalThis.Deno; }
