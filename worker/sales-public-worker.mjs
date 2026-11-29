@@ -106,6 +106,7 @@ const SUBSCRIPTION_PATHS=Object.freeze({"conteudo-pronto":"/assinar/conteudo-pro
 const SALES_ORIGIN="https://vendas.zevanory.api.br";
 export function openSalesHtml(html,slug,{subscriptions=true}={}){
   let out=String(html);
+  out=out.replace(/<p class="lead-alt">[^<]*<a href="\/material-gratuito\?[^"]*" data-zev-lead="[a-z-]+">[^<]*<\/a>\.<\/p>/g,""); // C1: só com vendas fechadas
   out=out.replace(/<a ([^>]*?)href="[^"]*" data-zev-sku="(ZEV-[A-Z0-9-]+)" data-zev-open-text="([^"]*)">[^<]*<\/a>/g,(m,pre,sku,label)=>PRICES[sku]?`<a ${pre}href="/comprar/${sku}" rel="nofollow">${label}</a>`:m);
   if(subscriptions)out=out.replace(/<a ([^>]*?)href="[^"]*" data-zev-sub="([a-z-]+)" data-zev-open-text="([^"]*)">[^<]*<\/a>/g,(m,pre,sub,label)=>Object.prototype.hasOwnProperty.call(SUBSCRIPTION_PATHS,sub)?`<a ${pre}href="${SUBSCRIPTION_PATHS[sub]}">${label}</a>`:m);
   out=out.replace(/<(span|p)([^>]*?) data-zev-open-text="([^"]*)">[^<]*<\/\1>/g,"<$1$2>$3</$1>");
@@ -199,6 +200,13 @@ function countLead(request,env,ctx){
   if(!env?.CORE||typeof env.CORE.fetch!=="function"||!ctx?.waitUntil) return;
   ctx.waitUntil(env.CORE.fetch("https://funnel.internal/hit",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(leadHitBody(request))}).catch(()=>null));
 }
+// C1 (29/11/2026): o CTA "lista de espera" das páginas de kit leva a /material-gratuito?produto=<kit>. O kit de
+// interesse vira a página de origem do lead (que escolhe a sequência de e-mails), só para os 5 kits conhecidos.
+const LEAD_KITS=new Set(["ia-na-pratica","vendas-na-pratica","lucro-e-caixa","combo-ia-vendas","negocio-completo"]);
+export function leadPageFromReferer(ref){
+  const kit=ref.pathname==="/material-gratuito"?String(ref.searchParams.get("produto")||""):"";
+  return LEAD_KITS.has(kit)?"/"+kit:ref.pathname.slice(0,80);
+}
 async function handleLead(request,env,ctx){
   if(request.method!=="POST") return new Response(null,{status:303,headers:applySecurityHeaders(new Headers({location:"/material-gratuito"}))});
   const ua=request.headers.get("user-agent")||"";
@@ -207,7 +215,7 @@ async function handleLead(request,env,ctx){
   if(await overLimit(env,"lead:"+ip)) return infoPage(429,"Muitas tentativas","<p>Aguarde um minuto e tente de novo.</p>");
   let form;try{form=await request.formData()}catch{form=new FormData()}
   if(String(form.get("website")||"")) return infoPage(200,"Quase lá!","<p>Confira seu e-mail.</p>");
-  let page="";try{const ref=new URL(request.headers.get("referer")||"");if(ref.hostname===new URL(request.url).hostname)page=ref.pathname.slice(0,80)}catch{}
+  let page="";try{const ref=new URL(request.headers.get("referer")||"");if(ref.hostname===new URL(request.url).hostname)page=leadPageFromReferer(ref)}catch{}
   const payload={email:String(form.get("email")||""),name:String(form.get("nome")||""),consent:String(form.get("consentimento")||"")==="sim",page};
   try{
     const res=await env.CORE.fetch("https://leads.internal/subscribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});

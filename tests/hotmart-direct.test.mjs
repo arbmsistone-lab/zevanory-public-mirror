@@ -131,3 +131,37 @@ test("C1.7 blog: CTA rastreado só com o C1 ativo; página /hotmart/<kit> recusa
   assert.deepEqual(salesLockReasons({ ...art, title: "Caixa", description: "Lucro & Caixa por R$ 147", body: "Veja: https://vendas.zevanory.api.br/hotmart/lucro-e-caixa/ir?utm_source=blog" }, direct), [], "[C1.7.6] preço e caminho do kit passam");
   assert.ok(salesLockReasons({ ...art, title: "x", description: "R$ 97 e https://vendas.zevanory.api.br/comprar/ZEV-IA-011", body: "" }, direct).length > 0, "[C1.7.7] outro preço e checkout próprio continuam barrados");
 });
+
+test("C1.8 lead rastreado: páginas de kit levam ao cadastro com ?produto=; o kit vira a origem do lead; LGPD e anti-robô mantidos", async () => {
+  const { default: worker, leadPageFromReferer } = await import("../worker/sales-public-worker.mjs");
+  const { interestFromPage } = await import("../worker/lead-magnet.mjs");
+  // Páginas geradas: cada kit tem exatamente 1 link ao cadastro, com o próprio kit e UTM de lista de espera.
+  for (const kit of KITS) {
+    const html = readFileSync(new URL(`../sales-public/${kit}.html`, import.meta.url), "utf8");
+    const links = [...html.matchAll(/href="(\/material-gratuito\?[^"]*)" data-zev-lead="([^"]+)"/g)];
+    assert.equal(links.length, 1, "[C1.8.1] " + kit);
+    assert.equal(links[0][2], kit, "[C1.8.2] " + kit);
+    assert.equal(links[0][1].replaceAll("&amp;", "&"), `/material-gratuito?produto=${kit}&utm_source=site&utm_medium=lista_espera&utm_campaign=${kit}`, "[C1.8.3] " + kit);
+  }
+  // Origem: só os 5 kits; outro valor ou outra página mantém o caminho de origem.
+  const ref = (u) => leadPageFromReferer(new URL(u));
+  assert.equal(ref("https://vendas.zevanory.api.br/material-gratuito?produto=lucro-e-caixa"), "/lucro-e-caixa", "[C1.8.4]");
+  assert.equal(ref("https://vendas.zevanory.api.br/material-gratuito?produto=conteudo-pronto"), "/material-gratuito", "[C1.8.5]");
+  assert.equal(ref("https://vendas.zevanory.api.br/material-gratuito?produto=%3Cscript%3E"), "/material-gratuito", "[C1.8.6]");
+  assert.equal(ref("https://vendas.zevanory.api.br/calculadora-cmv?produto=lucro-e-caixa"), "/calculadora-cmv", "[C1.8.7]");
+  assert.deepEqual(["/lucro-e-caixa", "/vendas-na-pratica", "/ia-na-pratica"].map(interestFromPage), ["caixa", "vendas", "ia"], "[C1.8.8] sequência certa por kit");
+  // Ponta a ponta: o cadastro leva ao núcleo e-mail, consentimento e a página do kit; robô e honeypot não chegam ao núcleo.
+  const sent = [];
+  const env = { CORE: { fetch: async (u, init) => { if (String(u) === "https://leads.internal/subscribe") { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({ message: "Quase lá! Enviamos um link de confirmação para o seu e-mail." }), { status: 200 }); } return new Response("{}", { status: 200 }); } } };
+  const post = (fields, ua = "Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile") => {
+    const body = new URLSearchParams(fields);
+    return worker.fetch(new Request("https://vendas.zevanory.api.br/material-gratuito/inscrever", { method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": ua, referer: "https://vendas.zevanory.api.br/material-gratuito?produto=lucro-e-caixa&utm_source=site", "cf-connecting-ip": "203.0.113." + (sent.length + 10) } }), env, { waitUntil: () => {} });
+  };
+  const ok = await post({ email: "pessoa@example.com", nome: "Ana", consentimento: "sim" });
+  assert.equal(ok.status, 200, "[C1.8.9]");
+  assert.deepEqual(sent, [{ email: "pessoa@example.com", name: "Ana", consent: true, page: "/lucro-e-caixa" }], "[C1.8.10]");
+  await post({ email: "robo@example.com", consentimento: "sim", website: "http://spam" });
+  const bot = await post({ email: "robo2@example.com", consentimento: "sim" }, "curl/8.5");
+  assert.equal(bot.status, 403, "[C1.8.11] automação recusada");
+  assert.equal(sent.length, 1, "[C1.8.12] honeypot e robô não chegam ao núcleo");
+});

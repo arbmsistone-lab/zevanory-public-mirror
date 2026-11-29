@@ -247,6 +247,16 @@ def sales_cta(c: dict, open_label: str, cls: str = "button primary") -> str:
     return (f'<a class="{cls}" href="{_attr(policy.waitlist_href(c["name"]))}" data-zev-sku="{c["sku"]}" '
             f'data-zev-open-text="{_attr(open_label)}">{policy.WAITLIST_LABEL}</a>')
 
+def lead_alt(slug: str) -> str:
+    """C1 (29/11/2026): com vendas fechadas, alternativa rastreada ao e-mail da lista de espera. Leva ao cadastro
+    do material gratuito (consentimento LGPD, dupla confirmação, deduplicação por e-mail), marcando o kit de
+    interesse em ?produto=. Com vendas abertas não aparece."""
+    if MODE == policy.OPEN:
+        return ""
+    q = f"produto={slug}&amp;utm_source=site&amp;utm_medium=lista_espera&amp;utm_campaign={slug}"
+    return (f'<p class="lead-alt">Quer receber o aviso por e-mail, com o checklist gratuito? '
+            f'<a href="/material-gratuito?{q}" data-zev-lead="{slug}">Cadastre-se com confirmação</a>.</p>')
+
 def mode_text(closed_text: str, open_text: str, tag: str = "span", cls: str = "") -> str:
     klass = f' class="{cls}"' if cls else ""
     if MODE == policy.OPEN:
@@ -314,7 +324,7 @@ def apply_commerce(slug: str, html: str) -> str:
              f'<h3>O que você recebe</h3><ul>{items}</ul>'
              + policy.POLICY_SUMMARY
              + offer_summary(slug, "produto_digital", "; ".join(c["items"]) + ".", c["price"]) +
-             '</div>' + sales_cta(c, label) + '</div>')
+             '</div>' + sales_cta(c, label) + lead_alt(slug) + '</div>')
     html = re.sub(r'<aside class="offer-side">.*?</aside>', lambda m: aside, html, count=1, flags=re.S)
     # Hero: the product's name above the claim, and its receipt (what you get, the total) beside it.
     html = re.sub(r'(<section class="container hero"><div>)<p class="eyebrow">[^<]*</p>', lambda m: m.group(1) + f'<p class="kicker">{c["name"]}</p>', html, count=1)

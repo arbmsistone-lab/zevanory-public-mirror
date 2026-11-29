@@ -28,6 +28,9 @@ on:
       - "tests/blog-autopublicacao.test.mjs"
       - "scripts/ci/mutants_blog_gate.mjs"
       - "tests/hotmart-direct.test.mjs"
+      - "sales-public/*.html"
+      - "scripts/build_sales_public.py"
+      - "worker/lead-magnet.mjs"
       - "data/p18-hotmart-direct-authorization.json"
       - "data/p18-commercial-allowlist.json"
       - ".github/workflows/sales-lock-publishers.yml"
@@ -47,12 +50,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: C1 links diretos (exatamente 7)
+      - name: C1 links diretos e lead (exatamente 8)
         run: |
           set -euo pipefail
           node --test tests/hotmart-direct.test.mjs < /dev/null | tee c1.txt
-          grep -qx '# tests 7' c1.txt
-          grep -qx '# pass 7' c1.txt
+          grep -qx '# tests 8' c1.txt
+          grep -qx '# pass 8' c1.txt
           grep -qx '# fail 0' c1.txt
       - name: Testes (exatamente 9)
         run: |
