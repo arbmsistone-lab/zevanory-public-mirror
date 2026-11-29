@@ -473,7 +473,8 @@ export async function main() {
   const cronBeat = await kvGet("zpc:cron:v1:hourly");
   const isolatedBeat = await kvGet("zpc:cron:v1:isolated");
   const funnelBeat = await kvGet("zpc:cron:v1:funnel");
-  const inventory = evaluateInventory(inventoryDef, { support, voiceEval, backup, cronBeats: [cronBeat, isolatedBeat, funnelBeat].filter(Boolean), marketAt: market?.generatedAt || null, byDay: pubs.byDay, runs: runs || [], funnelAt: funnel?.generatedAt || null, buyFlow, hotmart, salesOpen, hotmartOpen, directAuthorized, probes: [health, site, control] }, now);
+  const nurtureBeat = await kvGet("zpc:cron:v1:nurture");
+  const inventory = evaluateInventory(inventoryDef, { support, voiceEval, backup, cronBeats: [cronBeat, isolatedBeat, funnelBeat, nurtureBeat].filter(Boolean), marketAt: market?.generatedAt || null, byDay: pubs.byDay, runs: runs || [], funnelAt: funnel?.generatedAt || null, buyFlow, hotmart, salesOpen, hotmartOpen, directAuthorized, probes: [health, site, control] }, now);
   const experiments = evaluateExperiments(registry, { videos, productDaily: funnel?.productDaily || {}, campaigns: funnel?.topCampaigns || [] }, now);
 
   // Reach history: one point per local day (latest of the day wins), 120 days.

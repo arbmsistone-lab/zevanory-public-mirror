@@ -9,6 +9,7 @@ on:
       - "worker/sales-public-worker.mjs"
       - "tests/funnel.test.mjs"
       - "worker/lead-magnet.mjs"
+      - "worker/nurture-dispatch.mjs"
       - "tests/lead-magnet.test.mjs"
       - "worker/reviews.mjs"
       - "tests/reviews.test.mjs"
