@@ -77,6 +77,17 @@ export function validateDirectAuthorization(d, allow) {
   if (d.scope !== DIRECT_SCOPE) fail("scope");
   if (!isObj(d.decision) || !isStr(d.decision.by) || !isStr(d.decision.text) || !isStr(d.decision.record)
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(d.decision.at || "")) fail("decision");
+  // Confirmações posteriores do proprietário (ex.: F09, 29/11): opcionais; se existirem, cada uma tem autor, texto,
+  // registro e data ISO posterior à decisão e à anterior. Não mudam a lista: só documentam a precedência.
+  if (d.decision.confirmations !== undefined) {
+    const c = d.decision.confirmations, iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+    if (!Array.isArray(c) || c.length === 0) fail("decision_confirmations");
+    let prev = Date.parse(d.decision.reaffirmed_at || d.decision.at);
+    for (const x of c) {
+      if (!isObj(x) || !isStr(x.by) || !isStr(x.text) || !isStr(x.record) || !iso.test(x.at || "") || !(Date.parse(x.at) > prev)) fail("decision_confirmations");
+      prev = Date.parse(x.at);
+    }
+  }
   if (!Array.isArray(d.products) || d.products.length === 0) fail("products");
   const seen = new Set();
   for (const e of d.products) {
