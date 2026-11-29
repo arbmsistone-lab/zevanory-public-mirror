@@ -26,70 +26,123 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // Mesmo hash do gerador da função (scripts/p18/edge/build.mjs): fim de linha normalizado para \n (Windows/CRLF).
 export const verifierSha256 = (file = join(HERE, "p18-commercial.mjs")) => createHash("sha256").update(readFileSync(file, "utf8").replace(/\r\n?/g, "\n")).digest("hex");
 
-// Prazo para falta de evidência. Só conta como PASS OFICIAL EM BRL uma execução que:
-//   - é do workflow p18-commercial-check no gh-pages, por schedule ou workflow_dispatch (nunca PR);
-//   - tem o job LIVE_JOB_NAME concluído com sucesso;
-//   - E tem, dentro desse job, o passo PROOF_STEP concluído com sucesso. Esse passo só roda depois do live verde e
-//     só passa se o log trouxer a leitura de São Paulo válida (P18_BR_READ ok=true, x-sb-edge-region=sa-east-1) e
-//     P18_COMMERCIAL verdict=PASS br=ok. Execuções antigas (sem esse passo), com o job pulado ou cancelado não contam
-//     como PASS: sucesso genérico do workflow não é prova.
-// Histórico indisponível (API fora, token sem acesso, resposta inválida) é DIFERENTE de "nenhum PASS registrado":
-// vira P18_HISTORICO_INDISPONIVEL (alerta, falha fechada: nada é dado como comprovado nem como expirado).
+// ---------------------------------------------------------------- prazo da evidência (job próprio, depois do live)
+// O job "prazo" roda DEPOIS do job live (needs: live) e lê, pela API do GitHub, o resultado EFETIVO do job live e do
+// passo versionado PROOF_STEP — da execução atual e das anteriores. Nada vem do log (F01).
+// PASS OFICIAL EM BRL de uma tentativa (run id + run_attempt) = no máximo um job LIVE_JOB_NAME nessa tentativa, com
+// status completed e conclusion success (inclui todos os passos depois da prova), e exatamente um passo PROOF_STEP com
+// conclusion success e completed_at válido, dentro da janela do job e não no futuro. A data da prova = completed_at
+// do passo (F04). Cada run conta só pela sua última tentativa, lida em /attempts/{n}/jobs com run_attempt conferido em
+// cada job: uma reexecução não herda a prova de outra tentativa.
+// Histórico (F03): runs e jobs paginados até total_count, com cada objeto validado; truncado, inválido, inconsistente
+// ou sem a execução atual = INDISPONIVEL, nunca decisão conclusiva (F02: independe do resultado atual).
+// Decisão (F05) — código de saída do job prazo: 0 só em OK; ALERTA, EXPIRADO e INDISPONIVEL saem 1 (o job e a
+// execução ficam vermelhos; o relatório p18-prazo.json e o resumo do job registram o estado).
 export const LIVE_JOB_NAME = "p18-commercial / live (somente GET)";
 export const PROOF_STEP = "P18 prova BRL oficial v1";
-export const ALERT_CONSECUTIVE = 2, EXPIRY_MS = 24 * 3600 * 1000, HISTORY_WINDOW_MS = 26 * 3600 * 1000;
-export function classifyRun(run) {
-  if (!run || run.head_branch !== "gh-pages" || !["schedule", "workflow_dispatch"].includes(run.event)) return "ignorar";
-  const job = (Array.isArray(run.jobs) ? run.jobs : []).find((j) => j && j.name === LIVE_JOB_NAME);
-  if (!job || job.status !== "completed" || ["skipped", "cancelled", "neutral", null, undefined].includes(job.conclusion)) return "ignorar";
-  const proof = (Array.isArray(job.steps) ? job.steps : []).find((st) => st && st.name === PROOF_STEP);
-  if (job.conclusion === "success" && proof && proof.conclusion === "success") return "pass_oficial_brl";
-  return "sem_prova_brl";
-}
-export function deadlineStatus(history, currentVerdict, now = Date.now()) {
-  const current = { kind: currentVerdict === PASS ? "pass_oficial_brl" : "sem_prova_brl", at: new Date(now).toISOString() };
-  if (history === null || history === undefined) {
-    if (current.kind === "pass_oficial_brl") return { history_available: false, consecutive_failures: 0, alert: false, last_pass_at: current.at, hours_without_pass: 0, expired: false };
-    return { history_available: false, consecutive_failures: null, alert: true, last_pass_at: null, hours_without_pass: null, expired: null };
-  }
-  const past = history.map((r) => ({ kind: classifyRun(r), at: r.created_at })).filter((r) => r.kind !== "ignorar" && Number.isFinite(Date.parse(r.at)))
-    .sort((x, y) => Date.parse(y.at) - Date.parse(x.at));
-  const runs = [current, ...past];
-  let consecutive = 0;
-  for (const r of runs) { if (r.kind === "pass_oficial_brl") break; consecutive++; }
-  const lastPass = runs.find((r) => r.kind === "pass_oficial_brl");
-  const lastPassAt = lastPass ? lastPass.at : null;
-  const hoursWithout = lastPass ? (now - Date.parse(lastPassAt)) / 3600000 : null;
-  return { history_available: true, consecutive_failures: consecutive, alert: consecutive >= ALERT_CONSECUTIVE, last_pass_at: lastPassAt,
-    hours_without_pass: hoursWithout === null ? null : Math.round(hoursWithout * 10) / 10, expired: !lastPass || now - Date.parse(lastPassAt) > EXPIRY_MS };
-}
-// Lê o histórico pela API do GitHub (somente GET; token do próprio job com actions: read). Qualquer falha → null.
-export async function collectHistory({ repo, token, fetchImpl = fetch, now = Date.now(), workflow = "p18-commercial-check.yml" } = {}) {
-  if (!repo || !token) return null;
-  const api = (path) => fetchImpl("https://api.github.com/repos/" + repo + path, { method: "GET", headers: { accept: "application/vnd.github+json", authorization: "Bearer " + token, "x-github-api-version": "2022-11-28" } })
-    .then(async (r) => (r.status === 200 ? JSON.parse(await r.text()) : Promise.reject(new Error("http_" + r.status))));
-  try {
-    const since = new Date(now - HISTORY_WINDOW_MS).toISOString().slice(0, 19) + "Z";
-    const list = await api(`/actions/workflows/${workflow}/runs?branch=gh-pages&status=completed&per_page=100&created=%3E%3D${since}`);
-    if (!Array.isArray(list.workflow_runs)) return null;
-    const out = [];
-    for (const r of list.workflow_runs) {
-      if (r.head_branch !== "gh-pages" || !["schedule", "workflow_dispatch"].includes(r.event)) continue;
-      const jobs = await api(`/actions/runs/${r.id}/jobs?per_page=100`);
-      if (!Array.isArray(jobs.jobs)) return null;
-      out.push({ id: r.id, event: r.event, head_branch: r.head_branch, created_at: r.created_at,
-        jobs: jobs.jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion, steps: (j.steps || []).map((st) => ({ name: st.name, conclusion: st.conclusion })) })) });
-    }
-    return out;
-  } catch { return null; }
+export const PRAZO_JOB_NAME = "p18-commercial / prazo da evidência";
+export const ALERT_CONSECUTIVE = 2, EXPIRY_MS = 24 * 3600 * 1000, HISTORY_WINDOW_MS = 26 * 3600 * 1000, FUTURE_TOLERANCE_MS = 60 * 1000;
+export const MAX_PAGES = 10, PER_PAGE = 100;
+const isoOk = (t) => typeof t === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(t) && Number.isFinite(Date.parse(t));
+const SHA40 = /^[0-9a-f]{40}$/;
+
+// Classifica UMA tentativa. kind: pass_oficial_brl | sem_prova_brl | provisorio | ignorar. at = data que vale.
+export function classifyRun(run, now = Date.now()) {
+  if (!run || run.head_branch !== "gh-pages" || !["schedule", "workflow_dispatch"].includes(run.event)) return { kind: "ignorar", reason: "fora_do_escopo" };
+  const lives = (Array.isArray(run.jobs) ? run.jobs : []).filter((j) => j && j.name === LIVE_JOB_NAME);
+  const fallbackAt = isoOk(run.created_at) ? run.created_at : null;
+  if (lives.length === 0) return { kind: "sem_prova_brl", reason: "job_live_ausente", at: fallbackAt };
+  if (lives.length > 1) return { kind: "sem_prova_brl", reason: "job_live_duplicado", at: fallbackAt };
+  const job = lives[0];
+  if (job.status !== "completed") return { kind: "provisorio", reason: "job_live_nao_concluido", at: fallbackAt };
+  const jobAt = isoOk(job.completed_at) ? job.completed_at : fallbackAt;
+  if (job.conclusion !== "success") return { kind: "sem_prova_brl", reason: "job_live_" + String(job.conclusion), at: jobAt };
+  const proofs = (Array.isArray(job.steps) ? job.steps : []).filter((st) => st && st.name === PROOF_STEP);
+  if (proofs.length !== 1) return { kind: "sem_prova_brl", reason: proofs.length ? "passo_prova_duplicado" : "passo_prova_ausente", at: jobAt };
+  const pr = proofs[0];
+  if (pr.conclusion !== "success") return { kind: "sem_prova_brl", reason: "passo_prova_" + String(pr.conclusion), at: jobAt };
+  if (!isoOk(pr.completed_at)) return { kind: "sem_prova_brl", reason: "prova_sem_data", at: jobAt };
+  const t = Date.parse(pr.completed_at);
+  if (t - now > FUTURE_TOLERANCE_MS) return { kind: "sem_prova_brl", reason: "prova_no_futuro", at: jobAt };
+  if ((isoOk(job.started_at) && t < Date.parse(job.started_at)) || (isoOk(job.completed_at) && t > Date.parse(job.completed_at))) return { kind: "sem_prova_brl", reason: "prova_fora_do_job", at: jobAt };
+  return { kind: "pass_oficial_brl", reason: "ok", at: pr.completed_at };
 }
 
-export function brEndpointOk(url) {
-  try { const u = new URL(url); return u.protocol === "https:" && /^[a-z0-9]{20}\.supabase\.co$/.test(u.hostname) && u.pathname === BR_PATH && !u.search && !u.hash && !u.username && !u.password && !u.port; }
+// hist = {ok:true, runs:[...], current_run_id} | {ok:false, reason}
+export function deadlineStatus(hist, now = Date.now()) {
+  if (!hist || hist.ok !== true || !Array.isArray(hist.runs)) return { decision: "INDISPONIVEL", history_available: false, reason: hist?.reason || "historico_ausente", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null };
+  const seen = new Set();
+  for (const r of hist.runs) { const k = r.id + ":" + r.run_attempt; if (seen.has(k) || seen.has(String(r.id))) return { decision: "INDISPONIVEL", history_available: false, reason: "run_duplicado", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null }; seen.add(k); seen.add(String(r.id)); }
+  const cls = hist.runs.map((r) => ({ id: r.id, attempt: r.run_attempt, ...classifyRun(r, now) })).filter((c) => c.kind !== "ignorar");
+  const current = hist.current_run_id ? cls.find((c) => c.id === hist.current_run_id) || null : null;
+  if (hist.current_run_id && !current) return { decision: "INDISPONIVEL", history_available: false, reason: "execucao_atual_ausente", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null };
+  if (cls.some((c) => !c.at)) return { decision: "INDISPONIVEL", history_available: false, reason: "data_invalida", consecutive_failures: null, last_pass_at: null, hours_since_pass: null, current: null };
+  const ordered = cls.filter((c) => c.kind !== "provisorio").sort((x, y) => Date.parse(y.at) - Date.parse(x.at) || y.id - x.id);
+  let consecutive = 0;
+  for (const c of ordered) { if (c.kind === "pass_oficial_brl") break; consecutive++; }
+  const lastPass = ordered.find((c) => c.kind === "pass_oficial_brl") || null;
+  const age = lastPass ? now - Date.parse(lastPass.at) : null;
+  const valid = lastPass !== null && age >= -FUTURE_TOLERANCE_MS && age <= EXPIRY_MS;
+  const decision = !valid ? "EXPIRADO" : consecutive >= ALERT_CONSECUTIVE ? "ALERTA" : "OK";
+  return { decision, history_available: true, reason: null, consecutive_failures: consecutive, last_pass_at: lastPass?.at ?? null,
+    hours_since_pass: age === null ? null : Math.round((age / 3600000) * 100) / 100, current: current ? { id: current.id, attempt: current.attempt, kind: current.kind, reason: current.reason } : null };
+}
+export const deadlineExitCode = (st) => (st && st.decision === "OK" ? 0 : 1);
+
+// API do GitHub, somente GET, só o próprio repositório; paginação até total_count e validação de cada objeto.
+export async function collectHistory({ repo, token, fetchImpl = fetch, now = Date.now(), workflow = "p18-commercial-check.yml", currentRunId = null } = {}) {
+  const bad = (reason) => ({ ok: false, reason });
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return bad("sem_token_ou_repo");
+  const api = async (path) => {
+    const r = await fetchImpl("https://api.github.com/repos/" + repo + path, { method: "GET", headers: { accept: "application/vnd.github+json", authorization: "Bearer " + token, "x-github-api-version": "2022-11-28" } });
+    if (r.status !== 200) throw new Error("http_" + r.status);
+    return JSON.parse(await r.text());
+  };
+  const pages = async (path, key) => {
+    const all = []; let total = null;
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const j = await api(path + (path.includes("?") ? "&" : "?") + `per_page=${PER_PAGE}&page=${page}`);
+      if (!j || !Number.isInteger(j.total_count) || j.total_count < 0 || !Array.isArray(j[key])) throw new Error("resposta_invalida");
+      if (total === null) total = j.total_count; else if (j.total_count !== total) throw new Error("total_mudou");
+      all.push(...j[key]);
+      if (all.length >= total || j[key].length < PER_PAGE) break;
+    }
+    if (all.length !== total) throw new Error("historico_incompleto");
+    return all;
+  };
+  try {
+    const since = new Date(now - HISTORY_WINDOW_MS).toISOString().slice(0, 19) + "Z";
+    const runs = await pages(`/actions/workflows/${workflow}/runs?branch=gh-pages&created=%3E%3D${since}`, "workflow_runs");
+    const out = [];
+    for (const r of runs) {
+      if (!r || !Number.isInteger(r.id) || !Number.isInteger(r.run_attempt) || r.run_attempt < 1 || !isoOk(r.created_at) || typeof r.event !== "string" || typeof r.head_branch !== "string" || !SHA40.test(String(r.head_sha)) || typeof r.status !== "string") throw new Error("run_invalido");
+      if (r.head_branch !== "gh-pages" || !["schedule", "workflow_dispatch"].includes(r.event)) continue;
+      if (r.status !== "completed" && r.id !== currentRunId) continue; // outra execução em andamento: ainda não é histórico
+      const jobs = await pages(`/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs`, "jobs");
+      for (const j of jobs) {
+        if (!j || !Number.isInteger(j.id) || j.run_id !== r.id || j.run_attempt !== r.run_attempt || j.head_sha !== r.head_sha || typeof j.name !== "string" || typeof j.status !== "string" || !Array.isArray(j.steps)) throw new Error("job_invalido");
+      }
+      out.push({ id: r.id, run_attempt: r.run_attempt, event: r.event, head_branch: r.head_branch, head_sha: r.head_sha, created_at: r.created_at,
+        jobs: jobs.map((j) => ({ name: j.name, status: j.status, conclusion: j.conclusion ?? null, started_at: j.started_at ?? null, completed_at: j.completed_at ?? null,
+          steps: j.steps.map((st) => ({ name: st.name, conclusion: st.conclusion ?? null, completed_at: st.completed_at ?? null })) })) });
+    }
+    return { ok: true, runs: out, current_run_id: currentRunId };
+  } catch (e) { return bad(String(e?.message || e).slice(0, 60)); }
+}
+
+// Endpoint = projeto Supabase IDENTIFICADO: data/p18-leitura-br-endpoint.json traz url e project_ref; o host tem de
+// ser <project_ref>.supabase.co e a função tem de responder o mesmo project_ref (do runtime) e o bundle_sha256 do
+// arquivo que o repositório gera (código inteiro, não só o verificador).
+export function brEndpointOk(url, projectRef) {
+  try { const u = new URL(url); return /^[a-z0-9]{20}$/.test(String(projectRef)) && u.protocol === "https:" && u.hostname === projectRef + ".supabase.co" && u.pathname === BR_PATH && !u.search && !u.hash && !u.username && !u.password && !u.port; }
   catch { return false; }
 }
-export async function fetchBrRead(url, { fetchImpl = fetch, timeoutMs = 120_000 } = {}) {
-  if (!brEndpointOk(url)) return { ok: false, error: "endpoint_invalido" };
+export async function expectedBundleSha256(root) {
+  const { build } = await import("../p18/edge/build.mjs");
+  return build(root).meta.bundle_sha256;
+}
+export async function fetchBrRead(url, { projectRef, fetchImpl = fetch, timeoutMs = 120_000 } = {}) {
+  if (!brEndpointOk(url, projectRef)) return { ok: false, error: "endpoint_invalido" };
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeoutMs);
   const init = { method: "GET", headers: { accept: "application/json", "x-region": BR_REGION }, credentials: "omit", redirect: "error", cache: "no-store", signal: ctl.signal };
   try {
@@ -101,13 +154,15 @@ export async function fetchBrRead(url, { fetchImpl = fetch, timeoutMs = 120_000 
   } catch (e) { return { ok: false, error: "rede:" + String(e?.message || e).slice(0, 60) }; }
   finally { clearTimeout(t); }
 }
-export function decideBrEvidence(br, entry, { verifierSha, now = Date.now() } = {}) {
+export function decideBrEvidence(br, entry, { verifierSha, bundleSha, projectRef, now = Date.now() } = {}) {
   const F = (reason) => ({ verdict: FAIL, reason });
   if (!br || !br.ok) return F("authorized_direct_price_unverified:sem_leitura_brasil" + (br?.error ? ":" + br.error : ""));
   const j = br.json || {};
   if (br.edge_region !== BR_REGION) return F("leitura_br_regiao_divergente:" + (br.edge_region || "ausente"));
   if (j.region !== BR_REGION) return F("leitura_br_regiao_divergente:" + (j.region || "ausente"));
   if (!verifierSha || j.verifier?.verifier_sha256 !== verifierSha) return F("leitura_br_verificador_divergente");
+  if (!bundleSha || j.function?.bundle_sha256 !== bundleSha) return F("leitura_br_funcao_divergente");
+  if (!projectRef || j.function?.project_ref !== projectRef) return F("leitura_br_projeto_divergente:" + (j.function?.project_ref || "ausente"));
   const at = Date.parse(j.started_at);
   if (!Number.isFinite(at) || now - at > BR_MAX_AGE_MS || at - now > 60_000) return F("leitura_br_fora_do_prazo");
   const k = (Array.isArray(j.kits) ? j.kits : []).find((x) => x && x.slug === entry.slug);
@@ -122,43 +177,52 @@ export function decideBrEvidence(br, entry, { verifierSha, now = Date.now() } = 
 }
 // Aplica a leitura de São Paulo ao relatório do live: só nos checkouts dos kits autorizados que o runner viu ABERTOS
 // com produto e produtor corretos (state open). Fechado, divergente ou ilegível no runner continua reprovando.
-export function applyBrEvidence(report, br, direct, { verifierSha, now = Date.now() } = {}) {
+// A leitura de São Paulo só SUBSTITUI o motivo de preço do runner (authorized_direct_price_* ou o PASS do estado
+// autorizado); qualquer outra falha comercial original do runner é preservada intacta.
+const PRICE_REASON = /^(authorized_direct_price_|open_authorized_direct_hotmart$)/;
+export function applyBrEvidence(report, br, direct, { verifierSha, bundleSha, projectRef, now = Date.now() } = {}) {
   const results = report.results.map((r) => {
     if (r.source !== "live:checkout" || !r.authorized_direct) return r;
     const entry = direct.products.find((x) => x.slug === r.slug);
     const k = br?.json?.kits?.find?.((x) => x && x.slug === r.slug) || null;
     const evidence = { edge_region: br?.edge_region ?? null, region: br?.json?.region ?? null, started_at: br?.json?.started_at ?? null,
       product: k?.product ?? null, offer: k?.offer ?? null, currency: k?.currency ?? null, currencies_seen: k?.currencies_seen ?? [], cash_price: k?.cash_price ?? null, error: br?.ok ? null : br?.error ?? "sem_resposta" };
-    if (r.state !== "open") return { ...r, br: evidence };
-    const d = decideBrEvidence(br, entry, { verifierSha, now });
+    if (r.state !== "open" || !PRICE_REASON.test(String(r.reason))) return { ...r, br: evidence };
+    const d = decideBrEvidence(br, entry, { verifierSha, bundleSha, projectRef, now });
     return { ...r, verdict: d.verdict, reason: d.reason, runner_reason: r.reason, br: evidence };
   });
   const { mode, results: _r, counts: _c, verdict: _v, reason: _re, schema: _s, ...extra } = report;
-  return buildReport(mode, results, { ...extra, br_read: { endpoint_ok: !!br?.ok, edge_region: br?.edge_region ?? null, started_at: br?.json?.started_at ?? null, verifier_match: br?.json?.verifier?.verifier_sha256 === verifierSha } });
+  return buildReport(mode, results, { ...extra, br_read: { endpoint_ok: !!br?.ok, edge_region: br?.edge_region ?? null, started_at: br?.json?.started_at ?? null, verifier_match: br?.json?.verifier?.verifier_sha256 === verifierSha,
+    bundle_match: !!bundleSha && br?.json?.function?.bundle_sha256 === bundleSha, project_ref: br?.json?.function?.project_ref ?? null, project_match: !!projectRef && br?.json?.function?.project_ref === projectRef } });
 }
 
 async function main(argv) {
   const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
   if (argv.includes("--deadline")) {
-    // Modo prazo: histórico oficial pela API do GitHub (GITHUB_REPOSITORY + GH_TOKEN) e o veredito BRL desta execução.
-    const history = await collectHistory({ repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN });
-    const st = deadlineStatus(history, arg("--current", FAIL));
-    console.log(`P18_PRAZO historico=${st.history_available ? "disponivel" : "indisponivel"} falhas_seguidas=${st.consecutive_failures ?? "-"} ultimo_pass_oficial_brl=${st.last_pass_at ?? "nenhum"} horas_sem_pass=${st.hours_without_pass ?? "-"} alerta=${st.alert} expirado=${st.expired ?? "desconhecido"}`);
-    if (!st.history_available && st.alert) console.log("::error title=P18_HISTORICO_INDISPONIVEL::histórico do P18 ao vivo indisponível: prazo não pode ser comprovado (falha fechada)");
-    if (st.history_available && st.alert) console.log(`::error title=P18_ALERTA_SEM_EVIDENCIA::${st.consecutive_failures} execuções oficiais seguidas sem PASS em BRL`);
-    if (st.expired === true) console.log(`::error title=P18_EVIDENCIA_EXPIRADA::nenhum PASS oficial em BRL nas últimas 24 h (último: ${st.last_pass_at ?? "nenhum registrado"})`);
-    return 0;
+    // Job "prazo" (depois do live): resultado efetivo do job live e do passo de prova, desta e das execuções anteriores.
+    const runId = Number(process.env.GITHUB_RUN_ID) || null;
+    const hist = await collectHistory({ repo: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN, currentRunId: runId });
+    const st = deadlineStatus(hist);
+    const out = arg("--out", null);
+    if (out) writeFileSync(out, JSON.stringify({ schema: "zevanory.p18.prazo.v1", at: new Date().toISOString(), run_id: runId, ...st }, null, 2) + "\n");
+    console.log(`P18_PRAZO decisao=${st.decision} historico=${st.history_available ? "disponivel" : "indisponivel:" + st.reason} falhas_seguidas=${st.consecutive_failures ?? "-"} ultimo_pass_oficial_brl=${st.last_pass_at ?? "nenhum"} horas_desde_pass=${st.hours_since_pass ?? "-"} atual=${st.current ? st.current.kind + ":" + st.current.reason : "-"}`);
+    if (st.decision === "INDISPONIVEL") console.log(`::error title=P18_HISTORICO_INDISPONIVEL::${st.reason}: prazo não comprovável (falha fechada)`);
+    if (st.decision === "ALERTA") console.log(`::error title=P18_ALERTA_SEM_EVIDENCIA::${st.consecutive_failures} execuções oficiais seguidas sem PASS em BRL`);
+    if (st.decision === "EXPIRADO") console.log(`::error title=P18_EVIDENCIA_EXPIRADA::nenhum PASS oficial em BRL válido nas últimas 24 h (último: ${st.last_pass_at ?? "nenhum"})`);
+    return deadlineExitCode(st);
   }
   const out = arg("--out", null), root = arg("--root", "."), endpointFile = arg("--br-endpoint", "data/p18-leitura-br-endpoint.json");
   const allow = loadAllowlist(root), direct = loadDirectAuthorization(root, allow);
-  let url = null; try { url = JSON.parse(readFileSync(join(root, endpointFile), "utf8")).url; } catch { url = null; }
-  const br = url ? await fetchBrRead(url) : { ok: false, error: "endpoint_nao_configurado" };
+  let ep = null; try { ep = JSON.parse(readFileSync(join(root, endpointFile), "utf8")); } catch { ep = null; }
+  const projectRef = ep?.project_ref ?? null;
+  const br = ep?.url ? await fetchBrRead(ep.url, { projectRef }) : { ok: false, error: "endpoint_nao_configurado" };
+  const bundleSha = await expectedBundleSha256(root);
   let renderCheckout = null;
   if (argv.includes("--browser")) renderCheckout = (await import("./p18-commercial-browser.mjs")).makeBrowserRenderer(allow);
   let base; try { base = await runLive({ allow, direct, renderCheckout }); } finally { await renderCheckout?.close?.(); }
-  const report = applyBrEvidence(base, br, direct, { verifierSha: verifierSha256() });
+  const report = applyBrEvidence(base, br, direct, { verifierSha: verifierSha256(), bundleSha, projectRef });
   if (out) writeFileSync(out, JSON.stringify(report, null, 2) + "\n");
-  console.log(`P18_BR_READ ok=${br.ok} http=${br.status ?? "-"} x-sb-edge-region=${br.edge_region ?? "-"} region=${br.json?.region ?? "-"} started=${br.json?.started_at ?? "-"} verifier_match=${report.br_read.verifier_match}${br.error ? " erro=" + br.error : ""}`);
+  console.log(`P18_BR_READ ok=${br.ok} http=${br.status ?? "-"} x-sb-edge-region=${br.edge_region ?? "-"} region=${br.json?.region ?? "-"} started=${br.json?.started_at ?? "-"} project=${report.br_read.project_ref ?? "-"} project_match=${report.br_read.project_match} bundle_match=${report.br_read.bundle_match} verifier_match=${report.br_read.verifier_match}${br.error ? " erro=" + br.error : ""}`);
   for (const r of report.results) console.log(`${r.verdict} ${r.source} ${r.slug ?? "-"} ${r.reason}${r.link ? " " + r.link : ""}`);
   for (const r of report.results) if (r.br) console.log(`P18_BR_EVIDENCE ${r.slug} produto=${r.br.product} oferta=${r.br.offer} moeda=${r.br.currency} moedas_vistas=${(r.br.currencies_seen || []).join(",")} a_vista=${r.br.cash_price} regiao=${r.br.edge_region} lido_em=${r.br.started_at}`);
   console.log(`P18_COMMERCIAL mode=${report.mode} verdict=${report.verdict} total=${report.counts.total} pass=${report.counts.pass} fail=${report.counts.fail} sales_mode=${report.sales_mode} hotmart_channel=${report.hotmart_channel} br=${br.ok ? "ok" : "sem_leitura"}`);

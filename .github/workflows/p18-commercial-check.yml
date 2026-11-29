@@ -21,6 +21,8 @@ on:
       - "scripts/b0/p18-live-br.mjs"
       - "data/p18-leitura-br-endpoint.json"
       - "tests/p18-live-br.test.mjs"
+      - "scripts/ci/mutants_p18_live_br.py"
+      - "scripts/p18/edge/**"
       - "data/p18-commercial-allowlist.json"
       - "data/p18-hotmart-direct-authorization.json"
       - "data/products.json"
@@ -79,6 +81,12 @@ jobs:
           python3 scripts/ci/mutants_p18_commercial.py < /dev/null | tee /tmp/mut.txt
           echo "::notice title=P18_COMMERCIAL_MUTANTS::$(grep -E '^MUTANTS ' /tmp/mut.txt)"
           grep -qx "MUTANTS total=51 killed=51 survived=0 inconclusive=0" /tmp/mut.txt || { echo "::error::mutante sobreviveu ou contagem mudou"; exit 1; }
+      - name: Contraprovas do prazo e da identidade da leitura BR (p18-live-br)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/mutants_p18_live_br.py | tee /tmp/mlb.txt
+          grep -qx "CONTRAPROVAS total=23 detected=23" /tmp/mlb.txt
       - name: Sem bytecode rastreado
         shell: bash
         run: test -z "$(git ls-files '*.pyc' '**/__pycache__/**')"
@@ -88,9 +96,6 @@ jobs:
     name: p18-commercial / live (somente GET)
     runs-on: ubuntu-24.04  # fixado 22/11/2026: ubuntu-latest = 26.04 quebra Playwright/Chromium e semgrep (py3.14)
     timeout-minutes: 12
-    permissions:
-      contents: read
-      actions: read  # só este job: lê o histórico do próprio workflow para o prazo da evidência
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,6 +103,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/b0
+            scripts/p18/edge
             data
       - uses: actions/setup-node@v4
         with:
@@ -115,31 +121,60 @@ jobs:
           { grep -E '^FAIL ' "$RUNNER_TEMP/live.txt" || true; } | head -20 | while read -r l; do echo "::error title=P18_COMMERCIAL_FAIL::$l"; done
           exit "$code"
       - name: P18 prova BRL oficial v1
-        # Marcador verificável de PASS OFICIAL EM BRL (lido pelo prazo das execuções seguintes): só roda com o live verde
-        # e só passa com a leitura de São Paulo válida e o veredito PASS com br=ok.
+        id: prova_brl_oficial
+        # Marcador versionado de PASS OFICIAL EM BRL. O job "prazo" lê a CONCLUSÃO deste passo e do job pela API
+        # (não o log). Só roda com o live verde e só passa com a leitura de São Paulo válida e identificada.
         if: ${{ success() && github.ref == 'refs/heads/gh-pages' }}
         shell: bash
         run: |
           set -euo pipefail
-          grep -qE '^P18_BR_READ ok=true http=200 x-sb-edge-region=sa-east-1 region=sa-east-1 .* verifier_match=true$' "$RUNNER_TEMP/live.txt"
+          grep -qE '^P18_BR_READ ok=true http=200 x-sb-edge-region=sa-east-1 region=sa-east-1 .* project_match=true bundle_match=true verifier_match=true$' "$RUNNER_TEMP/live.txt"
           grep -qE '^P18_COMMERCIAL mode=live verdict=PASS .* br=ok$' "$RUNNER_TEMP/live.txt"
           echo "P18_PROVA_BRL_OFICIAL=PASS"
-      - name: Prazo da evidência (2 falhas seguidas = alerta; 24 h sem PASS oficial em BRL = expirada)
-        if: ${{ always() && github.ref == 'refs/heads/gh-pages' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e -uo pipefail
-          cur=FAIL
-          if grep -qE '^P18_BR_READ ok=true http=200 x-sb-edge-region=sa-east-1 region=sa-east-1 .* verifier_match=true$' "$RUNNER_TEMP/live.txt" 2>/dev/null \
-             && grep -qE '^P18_COMMERCIAL mode=live verdict=PASS .* br=ok$' "$RUNNER_TEMP/live.txt"; then cur=PASS; fi
-          node scripts/b0/p18-live-br.mjs --deadline --current "$cur"
       - name: Relatório
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: p18-commercial-${{ github.run_id }}
           path: ${{ runner.temp }}/p18-commercial.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  prazo:
+    # Depois do live (mesmo que ele falhe): decide o prazo da evidência a partir da API do GitHub — conclusão efetiva
+    # do job live e do passo "P18 prova BRL oficial v1" desta e das execuções anteriores (paginado e validado).
+    # Sai 1 em ALERTA, EXPIRADO ou INDISPONIVEL: este job e a execução ficam vermelhos.
+    needs: live
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/gh-pages' }}
+    name: p18-commercial / prazo da evidência
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # só este job: lê o histórico do próprio workflow (somente leitura)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Prazo da evidência (2 falhas seguidas = alerta; 24 h sem PASS oficial em BRL = expirada)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e -uo pipefail
+          node scripts/b0/p18-live-br.mjs --deadline --out "$RUNNER_TEMP/p18-prazo.json" | tee "$RUNNER_TEMP/prazo.txt"
+          code=${PIPESTATUS[0]}
+          { echo "### P18 — prazo da evidência"; grep -E '^P18_PRAZO ' "$RUNNER_TEMP/prazo.txt" || echo "sem saída"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - name: Relatório do prazo
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: p18-prazo-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/p18-prazo.json
           if-no-files-found: warn
           retention-days: 30
