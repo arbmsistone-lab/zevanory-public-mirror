@@ -719,6 +719,15 @@
         }
       ],
       "secondary": []
+    },
+    "K52 confirmações do proprietário não validadas": {
+      "primary": [
+        {
+          "test_pattern": "P18C.D1: decisão de abertura direta válida",
+          "assertion_pattern": "[P18C.D1] confirmações vazias"
+        }
+      ],
+      "secondary": []
     }
   }
 }

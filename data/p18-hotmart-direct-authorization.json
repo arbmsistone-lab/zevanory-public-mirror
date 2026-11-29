@@ -8,7 +8,16 @@
     "text": "AUTORIZO A OPÇÃO A: os 5 kits ao mesmo tempo, aceitando vendas simultâneas, pelos links diretos da Hotmart, com a vitrine do site fechada",
     "reaffirmed_at": "2026-11-27T13:32:00Z",
     "reaffirmed_text": "Cumpra a decisão comercial de 25/11. Os cinco kits seguem vendendo pelos links diretos da Hotmart, com a vitrine fechada de propósito. Preserve os preços, as ofertas e as travas do checkout próprio.",
-    "record": "claude/abertura-5-kits-hotmart-2026-11-25.md"
+    "record": "claude/abertura-5-kits-hotmart-2026-11-25.md",
+    "confirmations": [
+      {
+        "by": "proprietário (Renan)",
+        "at": "2026-11-29T12:00:00Z",
+        "text": "Confirmo: a ordem de 27/11 manteve a autorização comercial de 25/11 para os cinco kits pelos links diretos da Hotmart.",
+        "context": "DECISÃO OFICIAL DO PROPRIETÁRIO — F09 (contra-auditoria de 29/11). Encerra a pendência F09; preserva preços e estados comerciais; sem alteração na Hotmart; não autoriza push, merge, deploy nem publicação do Epaminondas.",
+        "record": "claude/p18-f09-confirmacao-proprietario-2026-11-29.md"
+      }
+    ]
   },
   "products": [
     { "slug": "ia-na-pratica", "hotmart_product_id": "8704733", "checkout_code": "F107979716H", "offer": "g9knd34r", "price_cash_brl": "97,00" },
