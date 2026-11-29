@@ -22,6 +22,7 @@ export function classifyWorkflow(wf, runs, now = Date.now()) {
 
 export function classifyProcess(p) {
   if (!p.eligible) return null;
+  if (p.state === "retired") return null; // retirado por decisão registrada: fora da matriz corrente (histórico em pctHistorical)
   if (p.proven) return { state: "PASS", owner: "interno", evidence: p.how || "evidência recente", at: p.lastEvidence };
   if (p.failed) return { state: "FAIL", owner: "interno", evidence: p.how || "evidência recente negativa", at: p.lastEvidence };
   if (p.state === "awaiting_event") return { state: "BLOCKED", owner: "externo", evidence: p.dependency || "aguardando evento real" };

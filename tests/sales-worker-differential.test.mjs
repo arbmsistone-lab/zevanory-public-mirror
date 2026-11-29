@@ -23,6 +23,7 @@ import { NC017_SALES_WORKER_HUNKS, NC017_BASE_BLOB } from "./helpers/sales-worke
 import { reverseHotmartMode, HOTMART_MODE_WORKER_BLOB, HOTMART_MODE_BASE_BLOB } from "./helpers/sales-worker-hotmart-mode-hunks.mjs";
 import { reverseFunilClique, FUNIL_CLIQUE_WORKER_BLOB, FUNIL_CLIQUE_BASE_BLOB } from "./helpers/sales-worker-funil-clique-hunks.mjs";
 import { reverseD12, D12_PREVIOUS_WORKER_BLOB } from "./helpers/sales-worker-d12-hunks.mjs";
+import { reverseC1, C1_PREVIOUS_WORKER_BLOB } from "./helpers/sales-worker-c1-hunks.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PUB = join(ROOT, "sales-public");
@@ -36,7 +37,9 @@ const GH_PAGES_BLOB = "86c5337c33588b50012266698c9dd0d18300e237";
 // Hotmart é provado em tests/sales-hotmart-mode.test.mjs.
 // Funil (GPT-6, 15/11/2026): o Worker atual = Worker do modo Hotmart + hunks da rota de clique; revertidos primeiro.
 // D12 (19/11/2026): o Worker atual = Worker do funil + hunks do interruptor por produto; revertidos primeiro.
-const D12_SRC = readTextNormalized(join(ROOT, "worker/sales-public-worker.mjs"));
+// C1 (29/11/2026): o Worker atual = Worker do D12 + hunks dos links diretos autorizados; revertidos primeiro.
+const C1_SRC = readTextNormalized(join(ROOT, "worker/sales-public-worker.mjs"));
+const D12_SRC = reverseC1(C1_SRC);
 const FUNIL_CLIQUE_SRC = reverseD12(D12_SRC);
 const HOTMART_MODE_SRC = reverseFunilClique(FUNIL_CLIQUE_SRC);
 const CANDIDATE_SRC = reverseHotmartMode(HOTMART_MODE_SRC);
@@ -68,6 +71,7 @@ const gitBlob = (s) => { const b = Buffer.from(s, "utf8"); return createHash("sh
 
 async function loadWorkers() {
   // NC-017 first: reverse its exact hunks to get the Worker at 81d637e (pinned), then #914's two hunks.
+  assert.equal(gitBlob(D12_SRC),C1_PREVIOUS_WORKER_BLOB,"C1 reverse-applied file is the gh-pages Worker (e5a2f80e)");
   assert.equal(gitBlob(FUNIL_CLIQUE_SRC),D12_PREVIOUS_WORKER_BLOB,"D12 reverse-applied file is the gh-pages Worker");
   assert.equal(gitBlob(FUNIL_CLIQUE_SRC),FUNIL_CLIQUE_WORKER_BLOB,"funil-clique candidate blob hash pinned");
   assert.equal(FUNIL_CLIQUE_BASE_BLOB,HOTMART_MODE_WORKER_BLOB,"funil-clique hunks start from the Hotmart-mode Worker");
@@ -138,6 +142,7 @@ const DEC02 = { "/ia-na-pratica": [197, 97], "/vendas-na-pratica": [197, 97], "/
 const CP_ROUTES = new Set(["/conteudo-pronto", "/assinar/conteudo-pronto"]);
 const BUY_ROUTES = /^\/(comprar|%63omprar)\/ZEV-[A-Z]+-011$/;
 const html64 = (r) => Buffer.from(r.body, "base64").toString();
+const C1_LEAD_ALT_RE = /<p class="lead-alt">[^<]*<a href="\/material-gratuito\?[^"]*" data-zev-lead="[a-z-]+">[^<]*<\/a>\.<\/p>/g;
 // NC-017 intended differences (DEC-02, DEC-04, DEC-05). Returns a label when handled; asserts the guarantee.
 function nc017Intended(path, method, open, a, b, key) {
   if (CP_ROUTES.has(path)) {
@@ -174,10 +179,16 @@ const isUnknownPage = (p) => ["/pagina-que-nao-existe", "/nao/existe/", "/soluco
 test("differential: gh-pages Worker vs #914 Worker — only the intended differences", async () => {
   const { OLD, NEW } = await loadWorkers();
   const diffs = [];
-  let compared = 0;
+  let compared = 0, c1Lead = 0;
   for (const open of [false, true]) for (const method of ["GET", "HEAD"]) for (const path of matrix()) {
-    const [a, b] = [await snap(OLD, path, method, open), await snap(NEW, path, method, open)];
+    let [a, b] = [await snap(OLD, path, method, open), await snap(NEW, path, method, open)];
     compared++;
+    // C1 (29/11/2026): a alternativa de cadastro (p.lead-alt, data-zev-lead) só existe com vendas fechadas; com vendas
+    // abertas o Worker novo a remove e o antigo não. Única diferença tolerada aqui: o Worker novo não pode mantê-la.
+    if (open && method === "GET") {
+      const ah = html64(a), stripped = ah.replace(C1_LEAD_ALT_RE, "");
+      if (stripped !== ah) { assert.doesNotMatch(html64(b), /data-zev-lead=/, `open GET ${path}: lead-alt removido`); a = { ...a, body: Buffer.from(stripped).toString("base64") }; c1Lead++; }
+    }
     const same = a.status === b.status && JSON.stringify(a.headers) === JSON.stringify(b.headers) && a.body === b.body;
     if (same) continue;
     const key = `${open ? "open" : "closed"} ${method} ${path}`;
@@ -202,6 +213,7 @@ test("differential: gh-pages Worker vs #914 Worker — only the intended differe
     assert.fail(`unexpected difference at ${key}: status ${a.status}->${b.status}`);
   }
   assert.ok(compared > 300, "matrix size " + compared);
+  assert.ok(c1Lead >= 5, "C1: as 5 páginas de kit têm a alternativa de cadastro que o modo aberto remove: " + c1Lead);
   assert.ok(diffs.some((d) => d.startsWith("404:")) && diffs.some((d) => d.startsWith("hotmart:")), "both intended differences observed");
   for (const k of ["cp:", "dec05:", "dec02:"]) assert.ok(diffs.some((d) => d.startsWith(k)), "NC-017 intended difference observed: " + k);
   console.log(`SALES_WORKER_DIFFERENTIAL compared=${compared} intended_differences=${diffs.length}`);

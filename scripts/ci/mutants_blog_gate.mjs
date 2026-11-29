@@ -29,9 +29,13 @@ const MUTANTS = [
   ["BG08_compliance_100_nao_exigido", G, [[GATE, " || Number(rubric.compliance) !== BLOG_MIN_COMPLIANCE", ""]]],
   ["BG09_score_85_nao_exigido", G, [[GATE, " || !(Number(rubric.score) >= BLOG_MIN_SCORE)", ""]]],
   ["BG10_utm_nao_exigida", G, [[GATE, '  if (u.searchParams.get("utm_source") !== "blog" || u.searchParams.get("utm_medium") !== "organic" || u.searchParams.get("utm_campaign") !== blogCampaignOf(article.day)) return false;\n', ""]]],
-  ["BG11_hotmart_com_modo_fechado", G, [[GATE, "  const kit = mode?.full !== true && mode?.hotmart === true ? hotmartKit(article.product) : null;\n  return Boolean(kit)", "  const kit = hotmartKit(article.product);\n  return Boolean(kit)"]]],
+  ["BG11_hotmart_com_modo_fechado", G, [[GATE, '  if (mode?.hotmart === true) return { ...kit, path: "/hotmart/" + kit.slug };', '  return { ...kit, path: "/hotmart/" + kit.slug };']]],
   ["BG12_trava_de_vendas_ignorada", G, [[GATE, '  if (salesLockReasons(article, mode).length) reasons.push("trava_de_vendas");\n', ""]]],
-  ["BG13_cta_checkout_proprio", BOM, [[GATE, '(kit ? "/hotmart/" + kit.slug : "/material-gratuito")', '(kit ? "/hotmart/" + kit.slug : "/comprar/" + article.product)']]],
+  ["BG13_cta_checkout_proprio", BOM, [[GATE, '(kit ? kit.path : "/material-gratuito")', '(kit ? kit.path : "/comprar/" + article.product)']]],
+  // BG38 reavaliado (contra-auditoria da rodada 2): morto por fixture SINTÉTICA com um sexto produto fora da autorização
+  // (os produtos reais não mudam). Antes era equivalente com os dados reais.
+  ["BG38_c1_kit_fora_da_autorizacao", HM, [[GATE, '  if (mode?.direct === true && directSlugs.includes(kit.slug)) return', '  if (mode?.direct === true) return']]],
+  ["BG39_c1_pagina_fechada_no_lugar_do_ir", HM, [[GATE, 'path: "/hotmart/" + kit.slug + "/ir" };', 'path: "/hotmart/" + kit.slug };']]],
   ["BG14_teto_semanal_removido", AG, [[MCA, '  if(!weekDays.includes(day)&&weekDays.length>=BLOG_WEEKLY_CAP)return reject(["teto_semanal"],{week});\n', ""]]],
   ["BG15_teto_nao_idempotente", AG, [[MCA, "if(!weekDays.includes(day)&&weekDays.length>=BLOG_WEEKLY_CAP)", "if(weekDays.length>=BLOG_WEEKLY_CAP)"]]],
   ["BG16_agenda_seg_qua_sex_ignorada", AG, [[MCA, '  if(!isPublicationDay(day))return {created:[],latest:null,day,reason:"not_publication_day"};\n', ""]]],

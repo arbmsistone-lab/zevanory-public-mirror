@@ -36,6 +36,7 @@ on:
       - "scripts/build_sales_public.py"
       - "scripts/sales_policy.py"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "scripts/audit/sales-local-server.mjs"
       - "scripts/audit/sales-quality-budget.mjs"
       - "scripts/audit/sales-screenshots.mjs"

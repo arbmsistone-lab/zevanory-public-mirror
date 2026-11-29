@@ -6,6 +6,7 @@ globalThis.fetch = async (u) => { events.push("net"); return new Response("{}", 
 const { default: worker } = await import("../../worker/cloudflare-worker.compat.mjs");
 const fwd = await import("../../worker/support-email-forward.mjs");
 const atendimento = await import("../../worker/atendimento-drain-dispatch.mjs");
+const nurture = await import("../../worker/nurture-dispatch.mjs");
 const nonces = new Set();
 // PostgreSQL falso mínimo: só o consumo de nonce do dreno (o resto devolve vazio; sem destino o dreno fica "unconfigured").
 const sqlFactory = () => ({ async query(text, params = []) { if (text.includes("/*support:nonce_consume*/") || text.includes("/*atendimento:drain_nonce*/")) { if (nonces.has(params[0])) return []; nonces.add(params[0]); return [{ nonce: params[0] }]; } return []; } });
@@ -15,7 +16,10 @@ const env = {
     async fetch(request) {
       const path = new URL(request.url).pathname;
       // O próprio endpoint valida o token (sem banco/destino configurado o dreno responde "unconfigured").
-      const res = path === atendimento.ATENDIMENTO_DRAIN_PATH
+      // Nutrição (SELF): o próprio endpoint valida o token; a execução é substituída por um resultado sintético.
+      const res = path === nurture.NURTURE_SELF_PATH
+        ? await nurture.handleNurtureSelfRequest(request, env, { run: async () => ({ ok: true, checked: 0, sent: 0, held: 0 }) })
+        : path === atendimento.ATENDIMENTO_DRAIN_PATH
         ? await atendimento.handleAtendimentoDrainRequest(request, { ...env, DATABASE_URL: "postgres://fake" }, { sqlFactory })
         : process.argv[3] === "overdue"
           ? (await fwd.handleSupportDrainRequest(request, { ...env, DATABASE_URL: "postgres://fake" }, { sqlFactory }), Response.json({ ok: true, checked: 0, done: 0, pending: 1, dead: 0, backlog: 1, oldest_min: 180, overdue: true }))

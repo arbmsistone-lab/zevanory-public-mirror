@@ -42,8 +42,11 @@ const MUTANTS = [
   ["SLP20_meta_organic_gate_removed", M7, [[REC, ' && !P04_META_CLOSED.has(String(event?.destination || "")) && env.ORGANIC', " && env.ORGANIC"]]],
   ["SLP21_meta_support_bypass_reopened", M7, [[REC, 'if (P04_META_CLOSED.has(String(event?.destination || ""))) throw', 'if (P04_META_CLOSED.has(String(event?.destination || "")) && !supportEventAllowed(event)) throw']]],
   // Modo Hotmart (reabertura de 08/11): 5 kits com preço e /hotmart/<slug>; falha de leitura = fechado; pausa vale.
-  ["SLP22_engine_ignores_hotmart_mode", H, [[ACQ, " const hotmartOpen=!salesOpen&&await hotmartKitsOpen(env);", " const hotmartOpen=false;"]]],
-  ["SLP23_hotmart_link_to_own_checkout", H, [[ACQ, '(hm?"hotmart/"+page:', '(hm?"comprar/"+entry.product.sku:']]],
+  ["SLP22_engine_ignores_hotmart_mode", H, [[ACQ, " const hotmartSite=!salesOpen&&await hotmartKitsOpen(env);", " const hotmartSite=false;"]]],
+  ["SLP23_hotmart_link_to_own_checkout", H, [[ACQ, '(hm?"hotmart/"+page+(dir?"/ir":""):', '(hm?"comprar/"+entry.product.sku:']]],
+  ["SLP35_c1_ignora_interruptor", H, [[ACQ, " const direct=!salesOpen&&!hotmartSite&&DIRECT_SLUGS.length>0&&await directLinksOpen(env);", " const direct=!salesOpen&&!hotmartSite&&DIRECT_SLUGS.length>0;"]]],
+  ["SLP37_c1_kit_fora_da_autorizacao_vira_link_direto", H, [[ACQ, " const dir=hm&&direct===true&&directSlugs.includes(page);", " const dir=hm&&direct===true;"]]],
+  ["SLP36_c1_link_nao_conferido", H, [[ACQ, 'if(kit&&direct===true&&!isAuthorizedDirectLink(String(draft?.link||""),hotmartKit(entry?.product?.sku)?.slug))reasons.push("direct_link_not_authorized");', '']]],
   ["SLP24_hotmart_price_not_required", H, [[ACQ, '  if(!String(draft?.text||"").includes("R$ "+kit.price))reasons.push("hotmart_price_missing");\n', ""]]],
   ["SLP25_hotmart_filter_removed", H, [[ACQ, '  for(const v of hotmartLockViolations(String(draft?.text||"")+"\\n"+String(draft?.link||""),kit.sku))reasons.push("hotmart_"+v);\n', ""]]],
   ["SLP26_hotmart_any_kit_link_allowed", H, [[LOCK, '"https://vendas\\\\.zevanory\\\\.api\\\\.br/hotmart/" + escRe(kit.slug)', '"https://vendas\\\\.zevanory\\\\.api\\\\.br/hotmart/[a-z-]+"']]],

@@ -25,6 +25,7 @@ on:
       - "quem-criou/index.html"
       - "sitemap.xml"
       - "worker/sales-public-worker.mjs"
+      - "worker/hotmart-direct.mjs"
       - "worker/nc015-sales-scope.mjs"
       - "scripts/audit/sales-local-server.mjs"
       - "scripts/audit/p03-*.mjs"
