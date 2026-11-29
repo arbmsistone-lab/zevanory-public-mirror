@@ -1,7 +1,7 @@
 // @ts-nocheck
 // GERADO por scripts/p18/edge/build.mjs — NÃO EDITAR À MÃO. Edge Function Supabase "p18-leitura-br" (ZEVANORY).
 // Somente GET; só os 6 links fixos da lista autorizada; sem cookie, sem sessão da Hotmart, sem segredo.
-// Fontes: verifier_sha256=e770f2ec50ad857cfcadfd49f3c211966838c383a7942e0d193995edc57ceee1 allowlist_sha256=5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2 direct_sha256=a139512450dcdb86c13115705a80e2dd29c129e7ddf0d2606da7344aa2b312db handler_sha256=d61c32d22134684f28e3b327d186dcd141f9d3939f3ad839a24331520ac95891
+// Fontes: verifier_sha256=2778612c15e69aa6be7bbdce128b3d95edcdb21c627bfa461affbdbba8c42584 allowlist_sha256=5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2 direct_sha256=ba1b25fe415f17258e94d48c9aca91dd313e8f2913967d9bcdcc2c530fc67041 handler_sha256=d61c32d22134684f28e3b327d186dcd141f9d3939f3ad839a24331520ac95891
 // ---------------------------------------------------------------- verificador oficial (regras)
 // ZEVANORY | P18, verificação COMERCIAL dos links de venda (Roteiro v4.9, seção 5/P18, R15; VC-H controles 7 e 10).
 // "HTTP 200 sozinho não basta": cada link de compra precisa apontar para o produto certo (lista fechada
@@ -79,6 +79,17 @@ export function validateDirectAuthorization(d, allow) {
   if (d.scope !== DIRECT_SCOPE) fail("scope");
   if (!isObj(d.decision) || !isStr(d.decision.by) || !isStr(d.decision.text) || !isStr(d.decision.record)
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(d.decision.at || "")) fail("decision");
+  // Confirmações posteriores do proprietário (ex.: F09, 29/11): opcionais; se existirem, cada uma tem autor, texto,
+  // registro e data ISO posterior à decisão e à anterior. Não mudam a lista: só documentam a precedência.
+  if (d.decision.confirmations !== undefined) {
+    const c = d.decision.confirmations, iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+    if (!Array.isArray(c) || c.length === 0) fail("decision_confirmations");
+    let prev = Date.parse(d.decision.reaffirmed_at || d.decision.at);
+    for (const x of c) {
+      if (!isObj(x) || !isStr(x.by) || !isStr(x.text) || !isStr(x.record) || !iso.test(x.at || "") || !(Date.parse(x.at) > prev)) fail("decision_confirmations");
+      prev = Date.parse(x.at);
+    }
+  }
   if (!Array.isArray(d.products) || d.products.length === 0) fail("products");
   const seen = new Set();
   for (const e of d.products) {
@@ -792,7 +803,16 @@ const DIRECT = {
   "text": "AUTORIZO A OPÇÃO A: os 5 kits ao mesmo tempo, aceitando vendas simultâneas, pelos links diretos da Hotmart, com a vitrine do site fechada",
   "reaffirmed_at": "2026-11-27T13:32:00Z",
   "reaffirmed_text": "Cumpra a decisão comercial de 25/11. Os cinco kits seguem vendendo pelos links diretos da Hotmart, com a vitrine fechada de propósito. Preserve os preços, as ofertas e as travas do checkout próprio.",
-  "record": "claude/abertura-5-kits-hotmart-2026-11-25.md"
+  "record": "claude/abertura-5-kits-hotmart-2026-11-25.md",
+  "confirmations": [
+   {
+    "by": "proprietário (Renan)",
+    "at": "2026-11-29T12:00:00Z",
+    "text": "Confirmo: a ordem de 27/11 manteve a autorização comercial de 25/11 para os cinco kits pelos links diretos da Hotmart.",
+    "context": "DECISÃO OFICIAL DO PROPRIETÁRIO — F09 (contra-auditoria de 29/11). Encerra a pendência F09; preserva preços e estados comerciais; sem alteração na Hotmart; não autoriza push, merge, deploy nem publicação do Epaminondas.",
+    "record": "claude/p18-f09-confirmacao-proprietario-2026-11-29.md"
+   }
+  ]
  },
  "products": [
   {
@@ -832,10 +852,10 @@ const DIRECT = {
   }
  ]
 };
-const META = {"verifier_sha256":"e770f2ec50ad857cfcadfd49f3c211966838c383a7942e0d193995edc57ceee1","allowlist_sha256":"5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2","direct_sha256":"a139512450dcdb86c13115705a80e2dd29c129e7ddf0d2606da7344aa2b312db","handler_sha256":"d61c32d22134684f28e3b327d186dcd141f9d3939f3ad839a24331520ac95891"};
+const META = {"verifier_sha256":"2778612c15e69aa6be7bbdce128b3d95edcdb21c627bfa461affbdbba8c42584","allowlist_sha256":"5680e70185e22d31d8f1a7e89c397d6688938731fa8b4848cfe9dcc0104ff2c2","direct_sha256":"ba1b25fe415f17258e94d48c9aca91dd313e8f2913967d9bcdcc2c530fc67041","handler_sha256":"d61c32d22134684f28e3b327d186dcd141f9d3939f3ad839a24331520ac95891"};
 // Identidade da função: sha256 deste arquivo inteiro (com o marcador no lugar do próprio hash) e o projeto Supabase
 // onde roda (SUPABASE_URL do runtime). O monitor reconstrói o arquivo do repositório e exige o mesmo bundle_sha256.
-const BUNDLE_SHA256 = "daf2c5bda4c801cc6be58655df5c8963a3aeb612c12045a573febb1d90d5d4c4";
+const BUNDLE_SHA256 = "58512c89bab655454826fcbf120026964ad63c32e2b9f5c36da492cc51f165dd";
 const projectRef = () => { try { const h = new URL(Deno.env.get("SUPABASE_URL") ?? "").hostname; const ref = h.split(".")[0]; return /^[a-z0-9]{20}$/.test(ref) && h === ref + ".supabase.co" ? ref : null; } catch { return null; } };
 Deno.serve(async (req) => {
   const u = new URL(req.url);
