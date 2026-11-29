@@ -77,7 +77,10 @@ export function evaluateInventory(inventory, ctx = {}, now = Date.now()) {
     const proof = p.eligible && p.state === "autonomous" ? proveProcess(p, ctx, now) : { proven: false, lastEvidence: null, how: null };
     return { id: p.id, area: p.area, agent: p.agent, name: p.name, eligible: p.eligible, state: p.state, proven: proof.proven, failed: proof.failed === true, lastEvidence: proof.lastEvidence, how: proof.how, dependency: p.dependency || (p.state === "autonomous" && !proof.proven ? (p.note || "Autônomo, mas sem evidência recente") : null), impact: p.impact || null };
   });
-  const eligible = processes.filter((p) => p.eligible);
+  // Processo "retired" (serviço retirado por decisão registrada) sai do denominador CORRENTE, mas continua no histórico:
+  // pctHistorical usa o denominador antigo (retirados contam como não comprovados) para não esconder a mudança.
+  const retired = processes.filter((p) => p.eligible && p.state === "retired");
+  const eligible = processes.filter((p) => p.eligible && p.state !== "retired");
   const proven = eligible.filter((p) => p.proven);
   const count = (s) => eligible.filter((p) => p.state === s).length;
   return {
@@ -86,6 +89,9 @@ export function evaluateInventory(inventory, ctx = {}, now = Date.now()) {
     eligible: eligible.length,
     provenAutonomous: proven.length,
     pct: eligible.length ? Math.round((1000 * proven.length) / eligible.length) / 10 : null,
+    retired: retired.map((p) => p.id),
+    eligibleHistorical: eligible.length + retired.length,
+    pctHistorical: eligible.length + retired.length ? Math.round((1000 * proven.length) / (eligible.length + retired.length)) / 10 : null,
     byState: { autonomous: count("autonomous"), partial: count("partial"), blocked_third_party: count("blocked_third_party"), manual: count("manual"), awaiting_event: count("awaiting_event") },
     ownerReserved: processes.filter((p) => !p.eligible).map((p) => p.name),
     dependencies: eligible.filter((p) => !p.proven).sort((a, b) => (IMPACT[a.impact] ?? 3) - (IMPACT[b.impact] ?? 3)).map((p) => ({ id: p.id, name: p.name, state: p.state, dependency: p.dependency, impact: p.impact })),
