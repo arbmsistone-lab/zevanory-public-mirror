@@ -57,12 +57,12 @@ jobs:
           set -euo pipefail
           node --test tests/p09-nurture-sequence.test.mjs | tee /tmp/t.txt
           for l in "# tests 32" "# pass 32" "# fail 0" "# skipped 0" "# todo 0" "# cancelled 0"; do grep -qx "$l" /tmp/t.txt || { echo "::error::esperado '$l'"; exit 1; }; done
-      - name: Invocação própria (orçamento Free, concorrência, idempotência; exatamente 4)
+      - name: Invocação própria (orçamento Free, concorrência, idempotência, interrupção; exatamente 6)
         shell: bash
         run: |
           set -euo pipefail
           node --test tests/nurture-invocacao-propria.test.mjs | tee /tmp/n.txt
-          for l in "# tests 4" "# pass 4" "# fail 0" "# skipped 0" "# todo 0" "# cancelled 0"; do grep -qx "$l" /tmp/n.txt || { echo "::error::esperado '$l'"; exit 1; }; done
+          for l in "# tests 6" "# pass 6" "# fail 0" "# skipped 0" "# todo 0" "# cancelled 0"; do grep -qx "$l" /tmp/n.txt || { echo "::error::esperado '$l'"; exit 1; }; done
       - name: Gate da sequência (versionada + Worker + consentimento publicado)
         shell: bash
         run: |

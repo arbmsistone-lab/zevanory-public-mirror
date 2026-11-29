@@ -50,7 +50,8 @@ export async function handleNurtureSelfRequest(request, env, { run, putBeat, now
   try {
     const out = await run();
     beat.tasks.nurture = out?.ok !== false ? "ok" : "fail:" + String(out?.reason || "unknown").slice(0, 120);
-    beat.nurture = { checked: Number(out?.checked) || 0, sent: Number(out?.sent) || 0, held: Number(out?.held) || 0 };
+    // Consumo medido de subrequisições externas (limite 50 no Workers Free) e leads adiados para a próxima execução.
+    beat.nurture = { checked: Number(out?.checked) || 0, sent: Number(out?.sent) || 0, held: Number(out?.held) || 0, subrequests: Number(out?.subrequests) || 0, deferred: Number(out?.deferred) || 0 };
   } catch (error) {
     beat.tasks.nurture = "fail:" + String(error instanceof Error ? error.message : error).replace(/postgres(ql)?:\/\/\S+/g, "[db]").slice(0, 120);
   }

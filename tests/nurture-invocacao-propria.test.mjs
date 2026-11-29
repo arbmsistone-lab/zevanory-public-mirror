@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { readTextNormalized } from "./helpers/text.mjs";
-import { runLeadNurture, NURTURE_BATCH, CONSENT_FOLLOWUPS } from "../worker/lead-magnet.mjs";
+import { runLeadNurture, NURTURE_BATCH, NURTURE_SUBREQUEST_BUDGET, CONSENT_FOLLOWUPS } from "../worker/lead-magnet.mjs";
 const CONSENT_VERSION = Object.keys(CONSENT_FOLLOWUPS)[0];
 
 const DAY = 86400000;
@@ -49,14 +49,15 @@ async function withFetch(fetchImpl, fn) {
   try { return await fn(); } finally { globalThis.fetch = orig; }
 }
 
-test("N1 orçamento: com 200 leads em dia, cada execução fica em <= 50 subrequisições externas e o lote drena sem perder ninguém", async () => {
+test("N1 orçamento: com 200 leads em dia, cada execução fica no teto medido (45 de 50) e o lote drena sem perder ninguém", async () => {
   const db = fakeDb(200); const net = fakeNet();
   let runs = 0;
   while ([...db.rows.values()].some((r) => r.nurture_step === 0) && runs < 40) {
     const before = db.calls.n, fetchBefore = net.sent.length;
     const out = await withFetch(net.fetchImpl, () => runLeadNurture(net.env, { sqlFactory: db.sqlFactory }));
     const external = (db.calls.n - before) + (net.sent.length - fetchBefore);
-    assert.ok(external <= 50, `[N1.1] execução ${runs + 1}: ${external} subrequisições externas`);
+    assert.ok(external <= NURTURE_SUBREQUEST_BUDGET, `[N1.1] execução ${runs + 1}: ${external} subrequisições externas (teto ${NURTURE_SUBREQUEST_BUDGET} de 50)`);
+    assert.equal(out.subrequests, external, "[N1.1b] o consumo medido pela própria execução bate com o contado");
     assert.ok(out.sent <= NURTURE_BATCH, "[N1.2] lote limitado");
     runs++;
   }
@@ -125,4 +126,57 @@ test("N4 invocação própria (SELF): só o próprio Worker dispara; token do mi
   assert.match(hourly, /dispatchNurture\(normalized\)/, "[N4.14] o ciclo horário só despacha");
   assert.ok(w.indexOf("if(p===NURTURE_SELF_PATH)") < w.indexOf("applySalesSwitch(await readSalesSwitch(normalized));"), "[N4.15] rota antes de qualquer outra subrequisição");
   for (const f of readdirSync(new URL("../.github/workflows/", import.meta.url))) assert.doesNotMatch(readTextNormalized(new URL("../.github/workflows/" + f, import.meta.url)), /api\/internal\/nurture/, "[N4.16] nenhum workflow dispara a nutrição: " + f);
+});
+
+test("N5 interrupção entre envio e banco: nunca duplica; perda de resposta reenvia com a mesma chave e o provedor deduplica", async () => {
+  // Provedor falso com a semântica do Resend: mesma Idempotency-Key = mesma mensagem (não reenvia).
+  const delivered = new Map();
+  const mkNet = (mode) => {
+    const net = fakeNet();
+    net.fetchImpl = async (u, init = {}) => {
+      if (String(u) !== "https://api.resend.com/emails") return new Response("{}", { status: 200 });
+      const key = init.headers["Idempotency-Key"];
+      if (!delivered.has(key)) delivered.set(key, JSON.parse(init.body).to[0]);
+      if (mode === "resposta_perdida") throw new TypeError("network connection lost"); // entregue, mas a resposta não voltou
+      return new Response("{}", { status: 200 });
+    };
+    return net;
+  };
+  // (a) Resposta perdida depois da entrega: a reserva é liberada e a próxima execução reenvia com a MESMA chave.
+  const db = fakeDb(4);
+  const n1 = mkNet("resposta_perdida");
+  await withFetch(n1.fetchImpl, () => runLeadNurture(n1.env, { sqlFactory: db.sqlFactory }));
+  assert.equal([...db.rows.values()].filter((r) => r.nurture_step === 0).length, 4, "[N5.1] sem confirmação a reserva é liberada");
+  const n2 = mkNet("ok");
+  await withFetch(n2.fetchImpl, () => runLeadNurture(n2.env, { sqlFactory: db.sqlFactory }));
+  assert.equal(delivered.size, 4, "[N5.2] cada lead recebeu 1 mensagem (chave repetida = deduplicada no provedor)");
+  assert.equal([...db.rows.values()].filter((r) => r.nurture_step === 1).length, 4, "[N5.3] todos avançaram depois da confirmação");
+  // (b) Invocação abortada depois de um envio confirmado (o banco cai no meio do laço): o lead enviado já teve o passo
+  // avançado ANTES do envio (reserva), então a execução seguinte nunca o reenvia; os demais seguem normalmente.
+  const db2 = fakeDb(3);
+  const base = db2.sqlFactory();
+  let claims = 0;
+  const flaky = () => ({ query: async (q, p) => { if (/returning email/.test(q) && ++claims === 2) throw new Error("banco indisponível: invocação abortada"); return base.query(q, p); } });
+  const n3 = fakeNet();
+  const aborted = await withFetch(n3.fetchImpl, () => runLeadNurture(n3.env, { sqlFactory: flaky }).then(() => "ok", () => "abortada"));
+  assert.equal(aborted, "abortada", "[N5.4] a invocação caiu no meio");
+  const first = n3.mails().map((m) => m.to);
+  assert.equal(first.length, 1, "[N5.5] um envio antes da queda");
+  const n4 = fakeNet();
+  await withFetch(n4.fetchImpl, () => runLeadNurture(n4.env, { sqlFactory: db2.sqlFactory }));
+  const second = n4.mails().map((m) => m.to);
+  assert.ok(!second.includes(first[0]), "[N5.6] o lead já enviado não recebe de novo");
+  assert.equal(new Set([...first, ...second]).size, 3, "[N5.7] os 3 leads receberam exatamente 1 mensagem no total");
+  assert.equal(first.length + second.length, 3, "[N5.8] nenhuma duplicata");
+});
+
+test("N6 consumo medido: mesmo com todo envio falhando (3 por lead) a execução para no teto e adia o restante", async () => {
+  const db = fakeDb(40); const net = fakeNet({ fail: () => true });
+  const before = db.calls.n;
+  const out = await withFetch(net.fetchImpl, () => runLeadNurture(net.env, { sqlFactory: db.sqlFactory }));
+  const external = (db.calls.n - before) + net.mails().length;
+  assert.ok(external <= NURTURE_SUBREQUEST_BUDGET, "[N6.1] " + external);
+  assert.equal(out.subrequests, external, "[N6.2] medido = contado");
+  assert.equal(out.sent, 0, "[N6.3]");
+  assert.equal([...db.rows.values()].filter((r) => r.nurture_step === 0).length, 40, "[N6.4] nenhum lead perdido: falhas liberam a reserva");
 });
