@@ -118,7 +118,7 @@ tests/order7-whatsapp-commercial.test.mjs 11
 tests/owner-alert-policy.test.mjs 2
 tests/owner-chat-pin.test.mjs 19
 tests/owner-chat-readonly-proof.test.mjs 5
-tests/owner-chat.test.mjs 27
+tests/owner-chat.test.mjs 30
 tests/owner-oauth-tiktok.test.mjs 3
 tests/owner-oauth.test.mjs 11
 tests/owner-panel-bridge.test.mjs 10
@@ -172,7 +172,7 @@ tests/r123-neuron-budget.test.mjs 2
 tests/r124-owner-panel.test.mjs 2
 tests/refund-provider-ambiguity.test.mjs 29
 tests/remote-quality-lighthouse.test.mjs 8
-tests/reviews.test.mjs 3
+tests/reviews.test.mjs 5
 tests/sales-asset-cache.test.mjs 7
 tests/sales-candidate-visual.test.mjs 3
 tests/sales-control.test.mjs 6
