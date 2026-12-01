@@ -1,0 +1,53 @@
+name: S3 PG17 x PG18 signature certification
+
+# Certificação isolada (dados sintéticos, contêineres descartáveis): a assinatura homologada S3-assinatura-tabela.sql
+# (sha256 2caf4f1b…) dá o mesmo resultado no PostgreSQL 17 e no 18 para todos os tipos usados nos bancos ZEVANORY?
+# Inclui contraprova: um único valor alterado precisa mudar a assinatura. Sem segredos, sem produção.
+on:
+  push:
+    branches: [cert/s3-pgver-signature]
+    paths: [scripts/cert/s3-pgver/**, .github/workflows/s3-pgver-signature-cert.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  cert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      pg17:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: cert }
+        ports: ["5417:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+      pg18:
+        image: postgres:18
+        env: { POSTGRES_PASSWORD: cert }
+        ports: ["5418:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Verify homologated file hash
+        run: echo "2caf4f1b691be2cc5f1dd35ed061c1a37f154861e4f7e751c7c14dd946ece839  scripts/cert/s3-pgver/S3-assinatura-tabela.sql" | sha256sum -c -
+      - name: Load fixture and sign on both versions
+        env: { PGPASSWORD: cert }
+        run: |
+          set -euo pipefail
+          D=scripts/cert/s3-pgver
+          for p in 5417 5418; do
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -qAtc "select current_setting('server_version_num')"
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -q -f $D/fixture.sql
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -qAt -F $'\t' -f $D/S3-assinatura-tabela.sql | grep -E '^(T|N|X|P)'$'\t' > sig-$p.tsv
+            cat sig-$p.tsv
+          done
+          if diff sig-5417.tsv sig-5418.tsv; then echo "S3_PGVER_SIGNATURE=IDENTICAL"; else echo "S3_PGVER_SIGNATURE=DIFFERENT"; exit 1; fi
+      - name: Counterproof (one changed value must change the signature)
+        env: { PGPASSWORD: cert }
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5418 -U postgres -qc "update tipos set j = jsonb_set(j, '{a}', 'false') where id = 1"
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5418 -U postgres -qAt -F $'\t' -f scripts/cert/s3-pgver/S3-assinatura-tabela.sql | grep -E '^T'$'\t' > mut.tsv
+          if diff <(grep -P '\ttipos\t' sig-5417.tsv) <(grep -P '\ttipos\t' mut.tsv) >/dev/null; then echo "COUNTERPROOF=NOT_DETECTED"; exit 1; fi
+          echo "COUNTERPROOF=DETECTED"
