@@ -95,7 +95,7 @@ class Consumers(unittest.TestCase):
         cases = {"producao-critica": {"DBINV_DATABASE_URL": NEW, "DBINV_RESTORE_TARGET_DATABASE_URL": NEW_POOLED},
                  "gh-pages-automacao": {"DBINV_DATABASE_URL": NEW_POOLED},
                  "sandbox-financial-approved": {"DBINV_CERTIFICATION_DATABASE_URL": CERT}}
-        want = {"producao-critica": [("DATABASE_URL", "central-production-deploy.yml,financial-ddl-readonly-check.yml,production-secret-readiness.yml", "MATCH"),
+        want = {"producao-critica": [("DATABASE_URL", "central-production-deploy.yml,financial-ddl-readonly-check.yml,owner-chat-readonly-proof.yml,production-secret-readiness.yml", "MATCH"),
                                      ("RESTORE_TARGET_DATABASE_URL", "restore-new-database.yml", "MATCH")],
                 "gh-pages-automacao": [("DATABASE_URL", "plan-probe.yml", "MATCH")],
                 "sandbox-financial-approved": [("CERTIFICATION_DATABASE_URL", "certification-isolated-deploy.yml", "ISOLATED")]}
@@ -113,7 +113,7 @@ class Consumers(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual([r["status"] for r in rows(out)], ["MISMATCH", "MATCH"])
         self.assertIn("DBURL_INVENTORY_FAIL: env=producao-critica DATABASE_URL[central-production-deploy.yml,"
-                      "financial-ddl-readonly-check.yml,production-secret-readiness.yml]=MISMATCH", out)
+                      "financial-ddl-readonly-check.yml,owner-chat-readonly-proof.yml,production-secret-readiness.yml]=MISMATCH", out)
         self.assertNotIn("DBURL_INVENTORY=PASS", out)
         rc, out, _ = run(["consumers", "producao-critica"], {"DBINV_DATABASE_URL": NEW})
         self.assertEqual(rc, 1)
@@ -202,8 +202,8 @@ class WorkflowContract(unittest.TestCase):
         # Números exatos (auditoria Sol): 5 vínculos de segredo e 7 consumidores efetivos, contando o Worker.
         bindings = sum(len(t) for t in found.values()) + 1
         consumers = len({w for t in found.values() for ws in t.values() for w in ws}) + 1
-        self.assertEqual((bindings, consumers), (5, 7))
-        self.assertEqual((m.SECRET_BINDINGS, m.EFFECTIVE_CONSUMERS), (5, 7))
+        self.assertEqual((bindings, consumers), (5, 8))
+        self.assertEqual((m.SECRET_BINDINGS, m.EFFECTIVE_CONSUMERS), (5, 8))
         verdict = (ROOT / ".github/workflows/database-url-consumer-inventory.yml").read_text()
         self.assertIn('echo "DBURL_VERDICT=PASS secret_bindings=5 effective_consumers=7"', verdict)
         self.assertNotRegex(verdict, r"DBURL_VERDICT=PASS consumers=")

@@ -3,7 +3,7 @@ name: ZEVANORY voice final closure reconciler
 on:
   workflow_dispatch:
   schedule:
-    - cron: '37 * * * *'
+    - cron: '37 5 * * *'  # P0 cota Neon (01/12): canal de voz/WhatsApp retirado (D-1); de hora em hora acordava o banco. Uma vez por dia, na janela do backup
 
 permissions:
   contents: read
