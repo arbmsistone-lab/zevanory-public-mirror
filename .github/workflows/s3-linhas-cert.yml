@@ -69,3 +69,44 @@ jobs:
           python3 -c "import json;r=json.load(open('out/rel-m17.json'));print('RESUMO_CONTRAPROVA',r['veredito'],json.dumps(r['resumo'],ensure_ascii=False),'pendentes',r['diferencas_pendentes_de_analise'])"
           python3 $D/compare.py out/a17.tsv out/b18.tsv > out/rel-ab.json || test $? -eq 3
           python3 -c "import json;r=json.load(open('out/rel-ab.json'));print('A17_x_B18',r['veredito'],r['colunas_excluidas'])"
+      - name: v2.3 (transport in parts) on PG17 and PG18, same calculation as v2.2, single snapshot, counterproofs
+        env: { PGPASSWORD: cert }
+        run: |
+          set -euo pipefail
+          D=scripts/cert/s3-linhas; mkdir -p o3 r3
+          echo "V23_SQL_SHA256=$(sha256sum $D/S3-linhas-v23-partes.sql | cut -c1-64)"
+          echo "RECOMPOR_SHA256=$(sha256sum $D/recompor.mjs | cut -c1-64)"
+          K=$(python3 -c 'import secrets;print(secrets.token_hex(32))'); echo "::add-mask::$K"
+          grep -v -E "^SET (statement_timeout|lock_timeout|idle_in_transaction_session_timeout|work_mem) " $D/S3-linhas-v23-partes.sql > r3/sem-limites.sql
+          sed -e "s/'120s'/'600s'/" $D/S3-linhas-v23-partes.sql > r3/limite-alterado.sql
+          # escrita concorrente DEPOIS da guarda e do DECLARE e ANTES do 1º FETCH (só no teste): o snapshot único tem de ignorá-la
+          awk 'BEGIN{d=0} /^FETCH/ && !d {print "\\! psql -h 127.0.0.1 -p $PGPORT_T -U postgres -d c -qc \"insert into grande select g, md5(g::text), now() from generate_series(100001,100500) g; delete from grande where id <= 10;\""; print; d=1; next} {print}' $D/S3-linhas-v23-partes.sql > r3/concorrente.sql
+          v22() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f $D/S3-linhas-por-nome.sql | grep -E $'^(H|T)\t' > o3/$3.v22.bruto; }
+          v23() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f ${4:-$D/S3-linhas-v23-partes.sql} > o3/$3.raw
+                  grep -E $'^(G|H|T|P)\t' o3/$3.raw > o3/$3.partes; node $D/recompor.mjs o3/$3.partes > o3/$3.v23.bruto; }
+          iguais() { python3 -c "import json,sys
+          T=lambda p:{l.split('\t')[1]:json.loads(l.split('\t',2)[2]) for l in open(p) if l.startswith('T\t')}
+          a,b=T(sys.argv[1]),T(sys.argv[2]); assert a and a==b, 'DIVERGENTE'; print('PASS',sys.argv[3],len(a),'tabelas, mesmas linhas (k,h,ts), n e sig')" "$1" "$2" "$3"; }
+          for v in 17 18; do p=54$v
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -qc "create database c"
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d c -q -f $D/fixture-a.sql
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d c -qc "create table public.grande(id int primary key, v text, criado timestamptz); insert into grande select g, md5(g::text), '2026-01-01'::timestamptz + g*interval '1 min' from generate_series(1,4000) g"
+            v22 $p c c$v; v23 $p c c$v
+            iguais o3/c$v.v22.bruto o3/c$v.v23.bruto "PG$v v2.3 recomposto = v2.2"
+            node $D/transformar.mjs o3/c$v.v22.bruto "$K" > o3/c$v.v22.tsv; node $D/transformar.mjs o3/c$v.v23.bruto "$K" > o3/c$v.v23.tsv
+            python3 $D/compare.py o3/c$v.v22.tsv o3/c$v.v23.tsv > o3/rel$v.json; python3 -c "import json;r=json.load(open('o3/rel$v.json'));assert r['veredito']=='EQUIVALENTE_INTEGRAL',r;print('PASS PG$v compare v2.2 x v2.3:',r['veredito'])"
+            n=$(grep -c $'^P\tpublic.grande\t' o3/c$v.partes); test "$n" -ge 3 && echo "PASS PG$v public.grande em $n partes"
+            python3 -c "import sys;m=max(len(l.split('\t',3)[3].encode()) for l in open('o3/c$v.partes') if l.startswith('P\t'));assert m<=200000;print('PASS PG$v maior parte',m,'bytes <= 200000')"
+            node $D/mutacoes-recompor.mjs o3/c$v.partes
+            # snapshot único: escrita concorrente durante a coleta não aparece; depois dela, aparece
+            PGPORT_T=$p v23 $p c s$v r3/concorrente.sql
+            iguais o3/c$v.v22.bruto o3/s$v.v23.bruto "PG$v escrita concorrente durante a coleta ignorada (snapshot único)"
+            v22 $p c d$v; if python3 -c "import json,sys
+          T=lambda p:{l.split('\t')[1]:json.loads(l.split('\t',2)[2]) for l in open(p) if l.startswith('T\t')}
+          sys.exit(0 if T('o3/c$v.v22.bruto')==T('o3/d$v.v22.bruto') else 1)"; then echo "FAIL PG$v a escrita concorrente não ocorreu"; exit 1; else echo "PASS PG$v escrita concorrente confirmada depois da coleta"; fi
+            for g in sem-limites limite-alterado; do
+              if psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d c -qAt -F $'\t' -f r3/$g.sql > o3/f-$g-$v.raw 2> o3/f-$g-$v.err; then echo "FAIL guarda $g PG$v não falhou"; exit 1; fi
+              if grep -qE $'^(H|T|P)\t' o3/f-$g-$v.raw; then echo "FAIL guarda $g PG$v coletou dados"; exit 1; fi
+              echo "PASS guarda v2.3 $g PG$v falhou antes da coleta: $(grep -oE 'ERRO_[A-Z_]+' o3/f-$g-$v.err | head -1)"; done
+          done
+          echo "S3_LINHAS_V2_3_CERT=PASS"
