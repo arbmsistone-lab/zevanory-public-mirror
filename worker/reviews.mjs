@@ -79,18 +79,25 @@ export async function storeReviewSummary(cache, products, now = Date.now()) {
 export async function handleReviews(request, env, { sqlFactory, cache = globalThis.caches?.default } = {}) {
   const url = new URL(request.url);
   if (url.pathname !== "/avaliar" && url.pathname !== "/api/reviews/summary") return null;
+  // P0 cota Neon (01/12): ≈86 leituras/h do resumo (páginas do site de vendas) mantinham o banco acordado.
+  // O resumo é PÚBLICO e só muda quando um cliente avalia. Cópia de até 1 h no Cache API, lida ANTES de criar qualquer
+  // cliente do banco (a leitura da cópia não abre conexão). A invalidação do Cache API é por colo: POST /avaliar apaga
+  // a cópia do colo onde a avaliação entrou; nos demais colos a cópia vence em até 1 h (declarado na resposta pela
+  // idade). Não é prova de disponibilidade de nada.
+  if (url.pathname === "/api/reviews/summary" && request.method === "GET") {
+    const cached = await cachedReviewSummary(cache);
+    if (cached) {
+      const age = Math.max(0, Math.round((Date.now() - Date.parse(cached.at)) / 1000));
+      return json(200, { ok: true, minimum: MIN_PUBLIC, products: cached.products, summary_checked_at: cached.at, summary_age_s: age, summary_cached: true, summary_note: "copia_ate_1h_por_regiao" }, { "cache-control": "public, max-age=600", "x-zevanory-cache": "hit" });
+    }
+  }
   if (!sqlFactory || !env.DATABASE_URL) return json(503, { ok: false });
   const sql = sqlFactory(env.DATABASE_URL);
 
   if (url.pathname === "/api/reviews/summary") {
     if (request.method !== "GET") return json(405, { ok: false });
-    // P0 cota Neon (01/12): ≈86 leituras/h desta rota (páginas do site de vendas) mantinham o banco acordado.
-    // O resumo é PÚBLICO e só muda quando um cliente avalia (POST /avaliar, que apaga a cópia). Cópia de até 1 h no
-    // Cache API do colo; a resposta declara a idade. Não é prova de disponibilidade de nada.
-    const cached = await cachedReviewSummary(cache);
-    if (cached) return json(200, { ok: true, minimum: MIN_PUBLIC, products: cached.products, summary_checked_at: cached.at, summary_cached: true }, { "cache-control": "public, max-age=600", "x-zevanory-cache": "hit" });
     const diag = createDiag("/api/reviews/summary", { rid: ridFrom(request) });
-    try { const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products); return json(200, { ok: true, minimum: MIN_PUBLIC, products }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
+    try { const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products); return json(200, { ok: true, minimum: MIN_PUBLIC, products, summary_checked_at: new Date().toISOString(), summary_age_s: 0, summary_cached: false }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
     catch { return json(200, { ok: true, minimum: MIN_PUBLIC, products: {} }, { "cache-control": "no-store", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
   }
 

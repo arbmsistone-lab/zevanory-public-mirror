@@ -64,7 +64,7 @@ test("resumo de avaliações: 2ª leitura em 1 h vem da cópia sem tocar o banco
   const db = fakeDb(); const e = env(); const cache = memCache(); let calls = 0;
   const factory = () => { calls++; return db.factory(); };
   const get = () => handleReviews(new Request("https://zevanory.api.br/api/reviews/summary"), e, { sqlFactory: factory, cache });
-  const a = await (await get()).json(); assert.equal(a.ok, true); assert.equal(a.summary_cached, undefined);
+  const a = await (await get()).json(); assert.equal(a.ok, true); assert.equal(a.summary_cached, false); assert.equal(a.summary_age_s, 0);
   const r2 = await get(); const b = await r2.json();
   assert.equal(b.summary_cached, true); assert.equal(r2.headers.get("x-zevanory-cache"), "hit"); assert.ok(b.summary_checked_at);
   assert.deepEqual(b.products, a.products);
@@ -72,7 +72,8 @@ test("resumo de avaliações: 2ª leitura em 1 h vem da cópia sem tocar o banco
   const { cachedReviewSummary, REVIEW_SUMMARY_TTL_S } = await import("../worker/reviews.mjs");
   assert.equal(await cachedReviewSummary(cache, Date.now() + REVIEW_SUMMARY_TTL_S * 1000 + 1), null, "vence em 1 h");
   cache.m.set("https://zevanory-cache.internal/reviews-summary/v1", "{lixo"); assert.equal(await cachedReviewSummary(cache), null, "ilegível => banco");
-  assert.ok(calls >= 1);
+  assert.equal(calls, 1, "leitura da cópia não cria cliente do banco");
+  assert.ok(b.summary_age_s >= 0); assert.equal(b.summary_note, "copia_ate_1h_por_regiao");
 });
 test("resumo de avaliações: avaliação nova apaga a cópia (a próxima leitura consulta o banco)", async () => {
   globalThis.fetch = async () => new Response("{}", { status: 200 });
