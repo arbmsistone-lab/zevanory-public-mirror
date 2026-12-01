@@ -139,6 +139,14 @@ novo mf; q "$PP" mf -f "$O/forjado.sql" > /dev/null; A=$(vivo mf)
 if q "$PP" mf -f S4-aplicar-efetivar.sql > /dev/null 2> "$O/mf.err"; then falha "estágio forjado aceito"; fi
 grep -q ERRO_TABELA_ADULTERADA "$O/mf.err" && [ "$(vivo mf)" = "$A" ] || falha "estágio forjado: motivo/efeito"
 ok "mutação estágio forjado: ERRO_TABELA_ADULTERADA, sem efeito"
+# estágio parcial (só a 1ª execução colada): a aplicação recusa pelo SHA do lote, sem efeito
+[ "$(campo execucoes < "$O/estagio.json")" -ge 2 ] || falha "fixture deveria exigir várias execuções de estágio"
+node -e 'import("./s4-recompor.mjs").then(async r=>{const m=await import("./s4-estagio.mjs");const fs=await import("node:fs");
+const b=await r.recomporS4(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write((await m.gerarEstagio(b.linhas_partes)).execucoes[0])})' "$O/partes.tsv" > "$O/parcial.sql"
+novo mp; q "$PP" mp -f "$O/parcial.sql" > /dev/null; A=$(vivo mp)
+if q "$PP" mp -f S4-aplicar-efetivar.sql > /dev/null 2> "$O/mp.err"; then falha "estágio parcial aceito"; fi
+grep -q ERRO_ESTAGIO_SHA "$O/mp.err" && [ "$(vivo mp)" = "$A" ] || falha "estágio parcial: motivo/efeito"
+ok "mutação estágio parcial (1 de $(campo execucoes < "$O/estagio.json") execuções): ERRO_ESTAGIO_SHA, sem efeito"
 # trava concorrente: lock_timeout curto = NO-GO sem efeito
 novo ml; q "$PP" ml -f "$O/estagio.sql" > /dev/null; A=$(vivo ml)
 ( q "$PP" ml -c "begin; lock table zevanory_funnel_daily in access exclusive mode; select pg_sleep(6); commit;" > /dev/null ) &

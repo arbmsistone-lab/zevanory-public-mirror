@@ -6,7 +6,7 @@
 const S4_SHA = {
   leitura: "b06d678f19bc05eb280cba74ad3a855bb94189f23b233245b76958ecf70f1b78",
   recompor: "32a608361cf3b6fd7d99fa57597cb6eaeb08137998fd8e76e41a0d0fada71fd8",
-  estagio: "ad9e1f0e565c8add4bcc4964942b03586ceb3495b70a0a38facfc29b543acd35",
+  estagio: "ecefa25424b0e2608998a30296e587ad4e41b57f0a32f8ad3de8ffad144530fa",
   ensaio: "c245f92af1be573a9d1abf52916806cdb47ed0b25ea1814028eb6c8a39c13735",
   efetivar: "3f6be07585b587db1aa5a1efce76240f0ec3f485ed6ba2bce8dc2ec3f0d38a64",
 };
@@ -54,6 +54,7 @@ window.__S4 = (() => {
       return { ok };
     },
     sql: (k) => st.txt[k],
+    estagioExecucao: (i) => st.txt.estagio_execucoes?.[i],
     // 2) Depois do Run da leitura no db-2: lê guarda e abas FETCH da grade (textContent, sem aparar), só em memória.
     async coletar() {
       const abas = [...document.querySelectorAll("button")].filter((b) => /^\d+:\s/.test(b.innerText.trim()));
@@ -92,8 +93,8 @@ window.__S4 = (() => {
       db.close();
       if (!v) return { erro: "SEM_LOTE" };
       const linhas = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: v.iv }, await chave(), v.ct)));
-      const e = await st.f.gerarEstagio(linhas); st.txt.estagio_sql = e.sql;
-      return { lote: e.lote, linhas: e.linhas, instrucoes: e.instrucoes, bytes: enc.encode(e.sql).length };
+      const e = await st.f.gerarEstagio(linhas); st.txt.estagio_execucoes = e.execucoes;
+      return { lote: e.lote, linhas: e.linhas, execucoes: e.execucoes.length, bytes: e.execucoes.map((x) => enc.encode(x).length) };
     },
     // 5) Ao final (ou em qualquer interrupção): apaga lote, chave e textos. Depois, recarregar a aba limpa a grade.
     async apagar() {

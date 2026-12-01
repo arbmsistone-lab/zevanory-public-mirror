@@ -78,6 +78,9 @@ O worker grava `day` em **UTC** (`worker/funnel.mjs`). O backup foi às 05:53Z d
   O coletor registra só contagens e tamanhos.
 - **Dados lidos:** ficam só na aba. Para sobreviver à troca de conta Neon, que é feita **na mesma aba** como no S3, as linhas são guardadas **cifradas** (AES-256-GCM) no IndexedDB da aba. A chave efêmera fica no `sessionStorage`. Fora do banco, só sai o resumo (metadados e hashes).
 - **Estágio:** no prod-02, o coletor gera o SQL de estágio (`s4-estagio.mjs`) para colar no editor. O lote é o SHA-256 do conteúdo, igual ao do CLI (provado).
+  - O SQL vem dividido em **execuções de até 1 MB**, cada uma uma transação própria e idempotente.
+  - Só a última confere o lote inteiro (`ESTAGIO_OK`).
+  - Um estágio parcial não aplica nada: a aplicação recusa com `ERRO_ESTAGIO_SHA` (provado).
 - **Limpeza:** `apagar()` remove a chave e o lote; depois a aba é recarregada.
 
 ## 6. Roteiro de execução, com uma autorização em cada passo e qualquer erro sendo NO-GO sem nova tentativa automática
@@ -102,4 +105,7 @@ O worker grava `day` em **UTC** (`worker/funnel.mjs`). O backup foi às 05:53Z d
 - **Mensagens da janela do chat:** ficam preservadas isoladas e não vão para o chat vivo, por causa da colisão de `seq` (seção 2). Levá-las ao chat vivo exigiria uma regra de renumeração com autorização própria.
 - **Retenção do backup P20:** o artefato do GitHub expira em 90 dias, o máximo do repositório. A fonte original continua no db-2, que fica arquivado (S5, sem exclusão).
 - **Janela de bloqueio:** durante a aplicação, as gravações de funil e de `agent_runs` do Worker esperam, normalmente menos de 1 s. Com contenção acima de 2 s, a aplicação aborta sem efeito.
+- **Riscos do console que o CI não cobre:**
+  - Colar execuções de 1 MB no editor e criar a função `pg_temp` (corpo em `$fn$`) pelo console ainda não foram exercitados no Neon.
+  - Antes do passo 2, proponho uma sondagem **sintética** nos moldes da do S3: sem tabela, com ROLLBACK, em tamanhos crescentes, parando na primeira falha. Ela depende de autorização.
 - **Hipótese do dia 24:** o prod-02 não recebe escrita com dia 24. A aplicação **prova** isso: dia 24 com valor acima do db-2 aborta.
