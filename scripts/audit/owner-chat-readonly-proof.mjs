@@ -6,6 +6,7 @@
 import { intentOf } from "../../worker/owner-chat.mjs";
 
 export const REPLY_TEMPLATES = Object.freeze([
+  ["Situação geral da ZEVANORY", "geral"],
   ["Publicações de hoje", "status"],
   ["Não consegui ver as publicações", "status_indisponivel"],
   ["Vendas aprovadas", "vendas"],

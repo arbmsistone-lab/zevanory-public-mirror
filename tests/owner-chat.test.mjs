@@ -142,6 +142,35 @@ test("intenções básicas", () => {
   assert.equal(chat.intentOf("status"), "status"); assert.equal(chat.intentOf("bom dia"), "livre");
 });
 
+test("situação geral: intenção reconhecida sem IA, sem roubar vendas/problemas/status", () => {
+  for (const q of ["qual é a situação da zevanory?", "Situação geral", "me dá um panorama", "como está a empresa?"]) assert.equal(chat.intentOf(q), "geral", q);
+  assert.equal(chat.intentOf("situação das vendas"), "vendas");
+  assert.equal(chat.intentOf("situação do que está parado"), "problemas");
+  assert.equal(chat.intentOf("o que publicou hoje"), "status");
+});
+
+test("situação geral: junta publicação, vendas, problemas e vigia, com dado real e sem inventar", async () => {
+  const kv = memKv({ [PAUSE]: "0", "zpc:sales:v1:summary": ledger(2, 19400) });
+  const h = harness({ kv, rows: [{ channel: "blog", status: "publicado" }, { channel: "bluesky", status: "erro", error: "engine_exception" }] });
+  const out = await send(h, "qual é a situação da zevanory?");
+  const txt = out.map((m) => m.body ?? m.text ?? "").join("\n");
+  assert.match(txt, /^Situação geral da ZEVANORY/m);
+  assert.match(txt, /Publicação: \d+ de \d+ canais com publicação hoje; publicação automática ativa\./);
+  assert.match(txt, /Problemas abertos:|Verificações automáticas:/);
+  assert.match(txt, /Vendas: /);
+});
+
+test("situação geral sem nenhuma leitura: tudo declarado como não visto, nada como saudável", async () => {
+  const kv = memKv({}, { failGet: () => true });
+  const h = harness({ kv });
+  h.deps.snapshot = async () => { throw new Error("x"); };
+  const out = await send(h, "situação");
+  const txt = out.map((m) => m.body ?? m.text ?? "").join("\n");
+  assert.match(txt, /Publicação: não consegui ver/);
+  assert.match(txt, /Vendas: não consegui ler/);
+  assert.doesNotMatch(txt, /nenhum no que eu acompanho/);
+});
+
 test("NC-G6-1030-08: falha ao atualizar o marcador não esconde mensagem além do prazo declarado", async () => {
   const kv = memKv({ [PAUSE]: "0" });
   const h = harness({ kv });
