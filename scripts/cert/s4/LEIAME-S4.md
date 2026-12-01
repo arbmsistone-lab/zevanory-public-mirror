@@ -109,3 +109,23 @@ O worker grava `day` em **UTC** (`worker/funnel.mjs`). O backup foi às 05:53Z d
   - Colar execuções de 1 MB no editor e criar a função `pg_temp` (corpo em `$fn$`) pelo console ainda não foram exercitados no Neon.
   - Antes do passo 2, proponho uma sondagem **sintética** nos moldes da do S3: sem tabela, com ROLLBACK, em tamanhos crescentes, parando na primeira falha. Ela depende de autorização.
 - **Hipótese do dia 24:** o prod-02 não recebe escrita com dia 24. A aplicação **prova** isso: dia 24 com valor acima do db-2 aborta.
+
+## 8. Adendo: sondagem sintética no console Neon (01/12, ~23:55Z, autorizada às 20:48 BRT)
+
+**Método:**
+- Ambiente: aba do console, projeto db-2, conta ARBM.
+- Só dados fictícios e marcadores aleatórios.
+- Toda execução terminou em `ROLLBACK`: nenhuma tabela foi lida e nada foi gravado.
+- Um registrador de rede, instalado na aba antes da guarda, anotou tamanho, destino e presença do marcador em cada envio da página (fetch, XHR, beacon e WebSocket).
+
+| Prova | Resultado |
+|---|---|
+| **A, sem a guarda**: `SELECT` do marcador | Executou. O marcador **saiu** para `/ai-api/query_name_generate` (IA de nome) e para `/api/v2/projects/…/query/history` (histórico no servidor). A telemetria (`track.neon.tech`) **não** levou o marcador. **Conclusão: sem a guarda, o texto do SQL fica no histórico e vai à IA.** |
+| **B1, com a guarda** (`coletor-s4.js` `7c2c8ddc…`): criação da função de aplicação inteira (18,9 KB, corpo `$fn$`, regex com `\t`) em `pg_temp`, **sem executar**, e ROLLBACK | Os 6 comandos executaram até o ROLLBACK. O console aceita a função. Fora do WebSocket do banco, saíram **0** envios com o marcador; a guarda bloqueou 9 (IA, histórico e telemetria acima de 4 KB) |
+| **B2, com a guarda**: estágio fictício de **0,98 MB** numa execução (5 INSERTs de cerca de 200 KB, dollar-quoting aleatório, emoji) em tabela temporária, mais SHA-256 no banco, e ROLLBACK | Os 11 comandos executaram. O SHA-256 calculado no banco é **idêntico** ao calculado na aba (`0eedf39f…`), com 20 linhas e 981.880 bytes. O marcador só trafegou no WebSocket do banco. Fora dele passou um único envio, de 272 bytes, sem marcador |
+| **Histórico no servidor**, lido depois pela API do console | Tem o marcador de A. **Não tem** os de B1 nem de B2 |
+| **Armazenamento local** depois de esvaziar o editor | `last_query` volta ao tamanho de antes, sem nenhum marcador. Sem IndexedDB e sem `sessionStorage` |
+
+**Regra adicional do roteiro:** depois de cada execução com dados reais, esvaziar o editor (Ctrl+A, Delete) antes de colar a próxima. O `last_query` do console guarda localmente o texto do editor; esvaziar o limpa (provado). A guarda de rede é ligada antes de colar o primeiro SQL, e a aba é recarregada ao final.
+
+**Conclusão:** com a guarda, os dados transferidos não vão para o histórico SQL, a telemetria ou a IA. Só passam pelo WebSocket do próprio banco. O console aceita a função de aplicação e uma execução de 1 MB. A sondagem parou em 1 MB, o máximo de uma execução do estágio, sem insistir com tamanhos maiores.
