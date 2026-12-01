@@ -1,4 +1,4 @@
-// S3-linhas v2.3: coletor para o editor SQL do console Neon (colado na própria aba, em etapas).
+// S3-linhas v2.3.2: coletor para o editor SQL do console Neon (colado na própria aba, em etapas).
 // Hashes brutos e chave ficam SÓ na memória desta aba; a única saída é a evidência HMAC.
 // Hashes dos arquivos, conferidos aqui antes de qualquer uso:
 const S3V23_SHA = {
@@ -39,10 +39,11 @@ window.__S3V23 = (() => {
         const t = b.innerText.trim();
         if (!/SELECT 1$|FETCH \d+$/.test(t)) continue;
         b.click(); await new Promise((r) => setTimeout(r, 900));
-        const txt = document.body.innerText, i = txt.indexOf(t);
-        for (const l of txt.slice(i).split("\n")) {
-          const m = l.match(/^\d+\t((?:G|H|T|P)\t.*)$/);
-          if (m) linhas.push(m[1]);
+        // v2.3.2: lê o textContent de cada célula (o innerText apara espaços nas pontas e cortava 1 caractere
+        // de pedaços que começam com espaço; o recompor detectou: PARTES_TRUNCADA, falha fechada).
+        for (const tr of document.querySelectorAll("tr")) {
+          const c = [...tr.querySelectorAll("td")].map((td) => td.textContent);
+          if (c.length >= 4 && /^\d+$/.test(c[0]) && ["G", "H", "T", "P"].includes(c[1])) linhas.push(c.slice(1).join("\t"));
         }
       }
       st.partes = [...new Set(linhas)].length === linhas.length ? linhas.join("\n") : null;

@@ -103,3 +103,13 @@ Execução `46740229014`, commit `9d35137e`: **`S3_LINHAS_V2_3_CERT=PASS`**. A v
 **Causa:** o editor SQL do console Neon trava em qualquer instrução que tenha uma string de escape `E'…'`. Não é tamanho, timeout nem sessão. A v2.2 tinha `E'\n'` em `tabelas_sha`, e a v2.3 herdou.
 
 **Correção (v2.3.1):** a única mudança é `E'\n'` → `chr(10)` em `tabelas_sha`, que dá o mesmo caractere e o mesmo hash. O comentário da 1ª linha também foi atualizado. O cálculo não mudou. O SHA-256 do SQL passa a ser `db62dae0c8bd79eb2a65d7d07e234e7bedc120206b95352df3a43a71b4e6c9cc`, e o `coletor-navegador.js` foi atualizado com esse hash.
+
+## 9. Adendo v2.3.2 (01/12, 22:51Z): leitor da grade
+
+**O que aconteceu.** A coleta real do db-2 executou completa no banco (95 comandos até o COMMIT). Na recomposição, o `recompor.mjs` recusou com `PARTES_TRUNCADA:public.agent_runs`. Foi falha fechada, e nenhuma evidência foi gerada.
+
+**Causa.** O coletor lia a grade da tela por `innerText`, que tira espaços nas pontas das células. Três pedaços de `agent_runs` (11, 18 e 24) começam com espaço, porque o corte de 50.000 caracteres caiu logo depois de uma vírgula do JSON. Lidos assim, ficaram com 49.999 caracteres. Lidos por `textContent`, têm os 50.000 exatos.
+
+**Correção v2.3.2.** Só o `coletar()` do `coletor-navegador.js` mudou: agora lê o `textContent` de cada `<td>`. O SQL, o recompositor e o transformador não mudaram. A integridade continua garantida pelo `recompor.mjs`, que confere o SHA-256 de cada tabela contra o valor declarado pelo banco.
+
+**Efeito sobre a coleta do prod-02:** nenhum. Ela passou por todas as conferências de SHA, então o texto lido estava íntegro.
