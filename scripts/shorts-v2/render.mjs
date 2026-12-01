@@ -27,6 +27,9 @@ export function ttsRequest(text,voice,model,style=STYLE){
 // final diz o tipo: free_tts_timeout | free_tts_network_failed:<código> | free_tts_unavailable:<HTTP>. 2 x 120 s + 5 s
 // cabe no job de 5 min. Nível gratuito: a nova tentativa não gera custo.
 export const VOICE_LEAD_S=0.25;
+export const VOICE_TAKES=3;
+// Só a palavra instantânea (e nenhum outro tipo de problema) caracteriza tomada defeituosa do TTS.
+export const isOnlyZeroDuration=m=>/^alignment_invalid duracao_zero@\d+/.test(String(m))&&/\[duracao_zero=\d+;/.test(String(m));
 export const TTS_TIMEOUT_MS=120000,TTS_TENTATIVAS=2,TTS_ESPERA_MS=5000;
 export async function tts(text,voice,key,{model,fetchImpl=fetch,freeTierConfirmed=false,style,esperar=ms=>new Promise(r=>setTimeout(r,ms)),note=m=>console.log(m)}={}){
  if(!key||!freeTierConfirmed)throw Error('free_tts_not_confirmed');
@@ -85,20 +88,29 @@ export async function renderV2(plan,base,{geminiKey,preview=false,stateKv,config
  // Reserving the chosen bed before any render avoids immediate repetition after failure.
  if(!preview){const receipt=JSON.stringify({arquivo:track.arquivo,em:Date.now()});await stateKv.put('zpc:shorts:v2:musica:receipt:'+plan.day+':'+plan.slot,receipt);await stateKv.put('zpc:shorts:v2:musica:last',receipt);}
  await mkdir(dirname(base),{recursive:true});
- const generated=await synthesize(plan.speech,config.voz_fixa,geminiKey,{model:config.modelo,freeTierConfirmed:config.nivel_gratuito_confirmado});
- if(!generated.model)throw Error('tts_model_unreported');assertVoice(config,generated.voice,{preview,model:generated.model});const pcmBytes=generated.pcm;
+ // Ensaio 46707623544 (01/12, slot dica, candidato com a respiração inicial): a 1ª palavra passou, mas a nº 25 (9,66 s)
+ // saiu instantânea nas 9 configurações reais do alinhador. Uma TOMADA do TTS em que uma palavra fica sem duração
+ // mensurável é uma gravação defeituosa: é descartada e a fala é sintetizada de novo (até VOICE_TAKES tomadas, nível
+ // gratuito). Só esse defeito (exclusivamente duracao_zero) gera nova tomada; qualquer outro reprova na hora. Nenhum
+ // tempo é calculado por nós e o critério (toda palavra com duração > 0) continua o mesmo.
+ let generated,pcmBytes,sourceClipping,voiceDuration,words;
+ for(let take=1;;take++){
+ generated=await synthesize(plan.speech,config.voz_fixa,geminiKey,{model:config.modelo,freeTierConfirmed:config.nivel_gratuito_confirmado});
+ if(!generated.model)throw Error('tts_model_unreported');assertVoice(config,generated.voice,{preview,model:generated.model});pcmBytes=generated.pcm;
  await writeFile(base+'.pcm',pcmBytes);await writeFile(base+'-roteiro.txt',plan.speech);
- let sourceClipping=false;for(let i=0;i+1<pcmBytes.length;i+=2)if(Math.abs(pcmBytes.readInt16LE(i))>=32760){sourceClipping=true;break;}
+ sourceClipping=false;for(let i=0;i+1<pcmBytes.length;i+=2)if(Math.abs(pcmBytes.readInt16LE(i))>=32760){sourceClipping=true;break;}
  // Prévia real 46697704530 (01/12, slot dica): a 1ª palavra começa já no 1º quadro do TTS (0,08 s) e as 9 configurações
  // reais do alinhador a deixam instantânea (duracao_zero@0). Uma respiração real de silêncio ANTES da fala (VOICE_LEAD_S)
  // dá ao alinhador a borda de início; o silêncio faz parte do áudio final e a duração passa a incluí-lo. Nenhum tempo de
  // palavra é calculado por nós e nenhum critério muda (duração > 0, sem sobreposição, gancho <= 2 s, 25–35 s).
- const voiceDuration=pcmBytes.length/2/24000+VOICE_LEAD_S;
+ voiceDuration=pcmBytes.length/2/24000+VOICE_LEAD_S;
  // Pré-checagem barata antes do alinhamento (a duração final depende do CTA falado; cauda 0,5–2,0 s).
  if(voiceDuration+2.0<25||voiceDuration+0.5>35)throw Error('v2_duration_failed');
  command('ffmpeg',['-y','-f','s16le','-ar','24000','-ac','1','-i',base+'.pcm','-af',`adelay=${Math.round(VOICE_LEAD_S*1000)}:all=1,highpass=f=80,deesser=i=0.15:m=0.3:f=0.5,acompressor=threshold=0.25:ratio=2:attack=10:release=100,loudnorm=I=-16:TP=-1.5:LRA=7`,'-c:a','pcm_s16le',base+'-voz.wav']);
  let alignment;if(align)alignment=await align(base+'-voz.wav',plan.speech);else{runAligner([base+'-voz.wav',base+'-roteiro.txt',base+'-alignment.json']);alignment=JSON.parse(await readFile(base+'-alignment.json','utf8'));}
- const words=alignedWords(alignment,plan.speech,voiceDuration);
+ try{words=alignedWords(alignment,plan.speech,voiceDuration);break;}
+ catch(e){const m=String(e?.message||e);if(take<VOICE_TAKES&&isOnlyZeroDuration(m)){note('warn',`TTS_NOVA_TOMADA ${take}/${VOICE_TAKES} motivo=${m.slice(0,80)}`);continue;}throw e;}
+ }
  await writeFile(base+'-legendas.ass',captions(words));
  const {duration,ctaStart,firstCta}=shortTiming(voiceDuration,words);
  if(!(firstCta>=duration-4&&firstCta<=duration-3))throw Error('cta_alignment_failed');
