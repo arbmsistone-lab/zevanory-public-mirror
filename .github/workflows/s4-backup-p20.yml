@@ -1,0 +1,49 @@
+name: S4 encrypted backup (P20)
+
+# Backup cifrado pelo mecanismo P20 do schema isolado zevanory_restore_preservado e do recorte das tabelas vivas
+# tocadas pelo S4, no prod-02, por leitura READ ONLY (nunca grava). Só disparo manual a partir do gh-pages, no
+# Environment producao-critica (aprovação do proprietário a cada execução). Saída: envelope + manifesto (metadados).
+# Etapa "antes": depois do estágio e antes de aplicar (ponto de restauração). Etapa "depois": depois de aplicar.
+on:
+  workflow_dispatch:
+    inputs:
+      etapa:
+        description: "antes | depois"
+        required: true
+        type: choice
+        options: [antes, depois]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s4-backup-p20
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    environment: producao-critica
+    if: ${{ github.ref == 'refs/heads/gh-pages' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: timeout 300 npm install --no-save --no-audit --no-fund --fetch-retries=5 pg@8.16.3
+      - name: Backup cifrado (leitura somente)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          P20_BACKUP_KEYS: ${{ secrets.P20_BACKUP_KEYS }}
+          S4_ETAPA: ${{ inputs.etapa }}
+        run: node scripts/cert/s4/s4-backup-p20.mjs
+      - name: Guardar envelope e manifesto (90 dias, o máximo do repositório)
+        uses: actions/upload-artifact@v4
+        with:
+          name: zevanory-s4-backup-${{ inputs.etapa }}-${{ github.run_id }}-encrypted
+          path: |
+            s4-backup-out/archive.enc
+            s4-backup-out/manifest.json
+          retention-days: 90
+          if-no-files-found: error

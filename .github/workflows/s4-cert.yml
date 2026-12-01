@@ -1,0 +1,41 @@
+name: S4 reconciliation dry-run certification
+
+# Dry-run integral do pacote S4 em ambiente isolado (contêineres descartáveis, dados sintéticos, sem segredo, sem rede
+# para bancos reais). db-2 sintético em PostgreSQL 18 e prod-02 sintético em PostgreSQL 17, como os reais.
+# Prova: leitura somente leitura com guarda; recomposição com falha fechada; estágio idempotente; ensaio sem efeito;
+# aplicação com regra de delta do funil sem duplicar indicador; equivalência dos campos comuns do chat; preservação
+# isolada; reexecução no-op; reversão exata; mutações recusadas sem efeito; trava concorrente; backup cifrado P20.
+on:
+  push:
+    branches: [cert/s4-reconciliacao]
+    paths: [scripts/cert/s4/**, scripts/p20/backup-envelope.mjs, .github/workflows/s4-cert.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dryrun:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      pg18:
+        image: postgres:18
+        env: { POSTGRES_PASSWORD: cert }
+        ports: ["5418:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+      pg17:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: cert }
+        ports: ["5417:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Dependências de teste (versões fixas)
+        run: timeout 300 npm install --no-save --no-audit --no-fund --fetch-retries=5 pg@8.16.3 fake-indexeddb@6.0.0
+      - name: Dry-run S4 (db-2 PG18 -> prod-02 PG17)
+        env: { PGPASSWORD: cert, S4_OUT: /tmp/s4out }
+        run: bash scripts/cert/s4/ci-s4.sh 5418 5417 127.0.0.1 | tee /tmp/s4.log; grep -q '^S4_DRYRUN=PASS$' /tmp/s4.log
