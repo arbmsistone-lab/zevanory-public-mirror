@@ -61,7 +61,6 @@ import { HOTMART_KIT_SLUGS } from "./sales-lock-content.mjs";
 const hotmartAllKitsListed=(st)=>st?.open===true&&Array.isArray(st.products)&&HOTMART_KIT_SLUGS.every((slug)=>st.products.includes(slug));
 import { refreshSalesSummary } from "./sales-ledger.mjs";
 import { dbEconomySkip } from "./db-economy.mjs";
-import { closedProven, SALES_SWITCH_KEY } from "./db-economy.mjs";
 import { syncOperationalActivity } from "./operational-activity-sync.mjs";
 import { projectLiveStatus, projectLocalZea10, whatsappTransportIsOperational } from "./live-runtime-status.mjs";
 import { handleInternalFinancialAudit } from "./internal-financial-audit.mjs";
@@ -151,14 +150,6 @@ const wrapped = {
     if (isOwnerChatPath(new URL(request.url).pathname)) return handleOwnerChat(request, normalized, { isAdminAuthorized, sqlFactory: whatsappProofDatabase, sessionAuthority: OWNER_CHAT_RELEASE_PHASE });
     applySalesSwitch(await readSalesSwitch(normalized));
     let url = new URL(request.url);
-    // P0 cota Neon (worker/db-health-coalesce.mjs): o padrão é SEMPRE a checagem ao vivo (deploy, rotação de segredo,
-    // gates de venda e provas homologadas não mudam). Só um monitor de rotina que PEDE ?economia=1 pode receber o último
-    // resultado saudável, marcado como antigo, e só com prova positiva de vendas próprias fechadas (regra do #949).
-    if (url.pathname === "/api/health" && url.searchParams.get("economia") === "1") {
-      let rawSwitch = null;
-      try { rawSwitch = await normalized.ZEVANORY_PRIVATE_ARTIFACTS?.get?.(SALES_SWITCH_KEY); } catch {}
-      globalThis.__ZEVANORY_DB_ECONOMY__ = closedProven(rawSwitch);
-    } else globalThis.__ZEVANORY_DB_ECONOMY__ = false;
     // R139: chat stays OFF without SITE_CHAT_ENABLED=true; internal SELF drain R138 runs before this.
     if (url.hostname === "zevanory.api.br" && url.pathname.startsWith("/api/chat")) {
       const publicChat=await handleR120PublicChat(request,normalized,{

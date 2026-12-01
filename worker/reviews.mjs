@@ -59,7 +59,24 @@ export async function reviewSummary(sql, diag = null) {
   return out;
 }
 
-export async function handleReviews(request, env, { sqlFactory } = {}) {
+export const REVIEW_SUMMARY_CACHE_KEY = "https://zevanory-cache.internal/reviews-summary/v1";
+export const REVIEW_SUMMARY_TTL_S = 3600;
+export async function cachedReviewSummary(cache, now = Date.now()) {
+  if (!cache) return null;
+  try {
+    const hit = await cache.match(new Request(REVIEW_SUMMARY_CACHE_KEY));
+    if (!hit) return null;
+    const v = await hit.json();
+    const age = now - Date.parse(v?.at);
+    if (v?.v !== 1 || !v.products || typeof v.products !== "object" || Array.isArray(v.products) || !(age >= 0 && age < REVIEW_SUMMARY_TTL_S * 1000)) return null;
+    return { products: v.products, at: v.at };
+  } catch { return null; }
+}
+export async function storeReviewSummary(cache, products, now = Date.now()) {
+  if (!cache) return;
+  try { await cache.put(new Request(REVIEW_SUMMARY_CACHE_KEY), new Response(JSON.stringify({ v: 1, at: new Date(now).toISOString(), products }), { headers: { "content-type": "application/json", "cache-control": `max-age=${REVIEW_SUMMARY_TTL_S}` } })); } catch {}
+}
+export async function handleReviews(request, env, { sqlFactory, cache = globalThis.caches?.default } = {}) {
   const url = new URL(request.url);
   if (url.pathname !== "/avaliar" && url.pathname !== "/api/reviews/summary") return null;
   if (!sqlFactory || !env.DATABASE_URL) return json(503, { ok: false });
@@ -67,8 +84,13 @@ export async function handleReviews(request, env, { sqlFactory } = {}) {
 
   if (url.pathname === "/api/reviews/summary") {
     if (request.method !== "GET") return json(405, { ok: false });
+    // P0 cota Neon (01/12): ≈86 leituras/h desta rota (páginas do site de vendas) mantinham o banco acordado.
+    // O resumo é PÚBLICO e só muda quando um cliente avalia (POST /avaliar, que apaga a cópia). Cópia de até 1 h no
+    // Cache API do colo; a resposta declara a idade. Não é prova de disponibilidade de nada.
+    const cached = await cachedReviewSummary(cache);
+    if (cached) return json(200, { ok: true, minimum: MIN_PUBLIC, products: cached.products, summary_checked_at: cached.at, summary_cached: true }, { "cache-control": "public, max-age=600", "x-zevanory-cache": "hit" });
     const diag = createDiag("/api/reviews/summary", { rid: ridFrom(request) });
-    try { return json(200, { ok: true, minimum: MIN_PUBLIC, products: await reviewSummary(sql, diag) }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
+    try { const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products); return json(200, { ok: true, minimum: MIN_PUBLIC, products }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
     catch { return json(200, { ok: true, minimum: MIN_PUBLIC, products: {} }, { "cache-control": "no-store", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
   }
 
@@ -91,6 +113,7 @@ export async function handleReviews(request, env, { sqlFactory } = {}) {
   await sql.query(`insert into zevanory_reviews (order_id, offer_id, rating, comment, publish_consent) values ($1::uuid, $2, $3, $4, $5)
       on conflict (order_id) do update set rating = excluded.rating, comment = excluded.comment, publish_consent = excluded.publish_consent, updated_at = now()`,
     [orderId, String(order.offer_id || ""), rating, comment || null, consent]);
+  try { await cache?.delete?.(new Request(REVIEW_SUMMARY_CACHE_KEY)); } catch {}
   try {
     await env.ZEVANORY_PRIVATE_ARTIFACTS?.put?.(`zpc-activity:v1:support:${Date.now()}:review-${orderId.slice(0, 8)}`, JSON.stringify({
       title: `Avaliação ${rating}/5 · ${String(order.offer_id || "")}${rating <= 3 ? " · ATENÇÃO" : ""}`,
