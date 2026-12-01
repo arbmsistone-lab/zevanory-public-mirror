@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readTextNormalized } from "./helpers/text.mjs";
 import { coalescedDbHealth, DB_HEALTH_CACHE_KEY, DB_HEALTH_TTL_ECONOMY_MS } from "../worker/db-health-coalesce.mjs";
 import { closedProven } from "../worker/db-economy.mjs";
 
@@ -66,21 +66,21 @@ test("prova de vendas fechadas é a mesma do #949 (closedProven)", () => {
 });
 
 test("integração: padrão ao vivo; economia só com ?economia=1 em /api/health; guardado nunca vale como prova atual", () => {
-  const rec = readFileSync(new URL("../worker/cloudflare-worker.recovered.mjs", import.meta.url), "utf8");
+  const rec = readTextNormalized(new URL("../worker/cloudflare-worker.recovered.mjs", import.meta.url));
   assert.match(rec, /coalescedDbHealth\(\{ run: liveCheck, economy: globalThis\.__ZEVANORY_DB_ECONOMY__ === true/);
   assert.equal((rec.match(/database_reachable_now: databaseCheckCached \? null : databaseReachable/g) || []).length, 2, "resposta completa e pública");
   assert.equal((rec.match(/resultado_guardado_nao_prova_disponibilidade_atual/g) || []).length, 2);
   assert.match(rec, /x-zevanory-database-check", "guardado; verificado_em="/);
-  const compat = readFileSync(new URL("../worker/cloudflare-worker.compat.mjs", import.meta.url), "utf8");
+  const compat = readTextNormalized(new URL("../worker/cloudflare-worker.compat.mjs", import.meta.url));
   assert.match(compat, /if \(url\.pathname === "\/api\/health" && url\.searchParams\.get\("economia"\) === "1"\) \{/);
   assert.match(compat, /globalThis\.__ZEVANORY_DB_ECONOMY__ = closedProven\(rawSwitch\);\s*\} else globalThis\.__ZEVANORY_DB_ECONOMY__ = false;/);
   assert.doesNotMatch(compat, /DB_HEALTH_PATHS/, "status, continuidade e control-plane continuam ao vivo");
 });
 
 test("só o snapshot da central (monitor) pede economia; gates de deploy, rotação, vendas e ZEES-16 continuam ao vivo", () => {
-  const snap = readFileSync(new URL("../scripts/audit/command-center-snapshot.mjs", import.meta.url), "utf8");
+  const snap = readTextNormalized(new URL("../scripts/audit/command-center-snapshot.mjs", import.meta.url));
   assert.match(snap, /api\/health\?economia=1/);
   for (const f of ["../scripts/reconcile_zees16_control.mjs", "../scripts/live_sales_green_gate.py", "../scripts/deploy/worker_secret_rotate.py", "../.github/workflows/central-production-deploy.yml", "../scripts/release/post_publication_readback.py"]) {
-    assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), "utf8"), /economia=1/, f);
+    assert.doesNotMatch(readTextNormalized(new URL(f, import.meta.url)), /economia=1/, f);
   }
 });

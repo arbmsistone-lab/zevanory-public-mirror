@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readTextNormalized } from "./helpers/text.mjs";
 import { evaluate, replyType } from "../scripts/audit/owner-chat-readonly-proof.mjs";
 
 const t0 = Date.parse("2026-11-29T23:24:00Z");
@@ -42,7 +42,7 @@ test("modelos de resposta reconhecidos", () => {
 });
 
 test("o script só lê: transação READ ONLY, rollback e nenhum comando de escrita", () => {
-  const src = readFileSync(new URL("../scripts/audit/owner-chat-readonly-proof.mjs", import.meta.url), "utf8");
+  const src = readTextNormalized(new URL("../scripts/audit/owner-chat-readonly-proof.mjs", import.meta.url));
   assert.match(src, /begin transaction read only/);
   assert.match(src, /"rollback"/);
   assert.equal(/\b(insert|update|delete|drop|alter|truncate|create)\s+(into|table|from|zevanory)/i.test(src.replace(/\/\/.*$/gm, "")), false);
