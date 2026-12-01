@@ -16,8 +16,8 @@ def compare(a, b):
         r = {"nA": x["n"], "nB": y["n"], "igual": x["sig"] == y["sig"]}
         if not r["igual"]:
             if x["pk"] and y["pk"]:
-                ka = {json.dumps(k): h for k, h in x["r"]}
-                kb = {json.dumps(k): h for k, h in y["r"]}
+                ka = {k: h for k, h in x["r"]}
+                kb = {k: h for k, h in y["r"]}
                 r["ausentes"] = sorted(set(ka) - set(kb))
                 r["adicionais"] = sorted(set(kb) - set(ka))
                 r["divergentes"] = sorted(k for k in set(ka) & set(kb) if ka[k] != kb[k])
