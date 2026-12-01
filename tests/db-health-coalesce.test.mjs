@@ -65,10 +65,22 @@ test("prova de vendas fechadas é a mesma do #949 (closedProven)", () => {
   for (const raw of [null, "{", "[]", JSON.stringify({ enabled: true }), JSON.stringify({ enabled: false, requested: true }), JSON.stringify({ enabled: false, authorized: true })]) assert.equal(closedProven(raw), false, String(raw));
 });
 
-test("integração: healthProbe usa o coalescedor, declara idade e a flag só vale nas rotas de sondagem", () => {
+test("integração: padrão ao vivo; economia só com ?economia=1 em /api/health; guardado nunca vale como prova atual", () => {
   const rec = readFileSync(new URL("../worker/cloudflare-worker.recovered.mjs", import.meta.url), "utf8");
   assert.match(rec, /coalescedDbHealth\(\{ run: liveCheck, economy: globalThis\.__ZEVANORY_DB_ECONOMY__ === true/);
-  assert.equal((rec.match(/database_check_cached: databaseCheckCached/g) || []).length, 2, "resposta completa e pública declaram");
+  assert.equal((rec.match(/database_reachable_now: databaseCheckCached \? null : databaseReachable/g) || []).length, 2, "resposta completa e pública");
+  assert.equal((rec.match(/resultado_guardado_nao_prova_disponibilidade_atual/g) || []).length, 2);
+  assert.match(rec, /x-zevanory-database-check", "guardado; verificado_em="/);
   const compat = readFileSync(new URL("../worker/cloudflare-worker.compat.mjs", import.meta.url), "utf8");
+  assert.match(compat, /if \(url\.pathname === "\/api\/health" && url\.searchParams\.get\("economia"\) === "1"\) \{/);
   assert.match(compat, /globalThis\.__ZEVANORY_DB_ECONOMY__ = closedProven\(rawSwitch\);\s*\} else globalThis\.__ZEVANORY_DB_ECONOMY__ = false;/);
+  assert.doesNotMatch(compat, /DB_HEALTH_PATHS/, "status, continuidade e control-plane continuam ao vivo");
+});
+
+test("só o snapshot da central (monitor) pede economia; gates de deploy, rotação, vendas e ZEES-16 continuam ao vivo", () => {
+  const snap = readFileSync(new URL("../scripts/audit/command-center-snapshot.mjs", import.meta.url), "utf8");
+  assert.match(snap, /api\/health\?economia=1/);
+  for (const f of ["../scripts/reconcile_zees16_control.mjs", "../scripts/live_sales_green_gate.py", "../scripts/deploy/worker_secret_rotate.py", "../.github/workflows/central-production-deploy.yml", "../scripts/release/post_publication_readback.py"]) {
+    assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), "utf8"), /economia=1/, f);
+  }
 });

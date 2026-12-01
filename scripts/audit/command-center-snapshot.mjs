@@ -429,7 +429,7 @@ export async function main() {
   const now = Date.now();
   const [funnel, sales, reach, runs, pubs, health, salesStatus, coreStatus, site, control, hotmartStatusRead] = await Promise.all([
     kvGet("zpc-funnel:v1:summary"), kvGet("zpc:sales:v1:summary"), collectReach(now), collectRuns().catch(() => null), collectPublicationsWithTrigger(now),
-    probe("https://zevanory.api.br/api/health"), j("https://zevanory.api.br/api/sales/status").catch(() => null), j("https://zevanory.api.br/api/status").catch(() => null), probe("https://vendas.zevanory.api.br/solucoes"), probe("https://controle.zevanory.api.br/"),
+    probe("https://zevanory.api.br/api/health?economia=1"), j("https://zevanory.api.br/api/sales/status").catch(() => null), j("https://zevanory.api.br/api/status").catch(() => null), probe("https://vendas.zevanory.api.br/solucoes"), probe("https://controle.zevanory.api.br/"),
     j("https://zevanory.api.br/api/sales/hotmart-status").catch(() => null),
   ]);
   const prevSnapshot = await kvGet(SNAPSHOT_KEY).catch(() => null);

@@ -110,7 +110,6 @@ function canonicalizePublicPath(request, url) {
   return Response.redirect(target.toString(), 308);
 }
 
-const DB_HEALTH_PATHS = new Set(["/api/health", "/api/status", "/api/continuity", "/api/control-plane"]);
 const wrapped = {
   async fetch(request, env, ctx) {
     // KV write census (METACLOUD phase A): every write on the shared namespace is logged by prefix.
@@ -152,9 +151,10 @@ const wrapped = {
     if (isOwnerChatPath(new URL(request.url).pathname)) return handleOwnerChat(request, normalized, { isAdminAuthorized, sqlFactory: whatsappProofDatabase, sessionAuthority: OWNER_CHAT_RELEASE_PHASE });
     applySalesSwitch(await readSalesSwitch(normalized));
     let url = new URL(request.url);
-    // P0 cota Neon (worker/db-health-coalesce.mjs): economia da sondagem de saúde só com PROVA POSITIVA de vendas
-    // próprias fechadas (leitura bruta da chave, regra do #949). Qualquer outra rota ou dúvida => consulta ao vivo.
-    if (DB_HEALTH_PATHS.has(url.pathname)) {
+    // P0 cota Neon (worker/db-health-coalesce.mjs): o padrão é SEMPRE a checagem ao vivo (deploy, rotação de segredo,
+    // gates de venda e provas homologadas não mudam). Só um monitor de rotina que PEDE ?economia=1 pode receber o último
+    // resultado saudável, marcado como antigo, e só com prova positiva de vendas próprias fechadas (regra do #949).
+    if (url.pathname === "/api/health" && url.searchParams.get("economia") === "1") {
       let rawSwitch = null;
       try { rawSwitch = await normalized.ZEVANORY_PRIVATE_ARTIFACTS?.get?.(SALES_SWITCH_KEY); } catch {}
       globalThis.__ZEVANORY_DB_ECONOMY__ = closedProven(rawSwitch);

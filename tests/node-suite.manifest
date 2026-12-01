@@ -52,7 +52,7 @@ tests/criativos-rubrica-perfil.test.mjs 3
 tests/d12-hotmart-por-produto.test.mjs 14
 tests/data-backup.test.mjs 13
 tests/db-economy.test.mjs 5
-tests/db-health-coalesce.test.mjs 7
+tests/db-health-coalesce.test.mjs 8
 tests/diagnostico-diario.test.mjs 10
 tests/engine-dispatcher.test.mjs 4
 tests/ensaio-fases-confiaveis.test.mjs 2
