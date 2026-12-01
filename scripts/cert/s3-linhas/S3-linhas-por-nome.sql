@@ -1,5 +1,5 @@
 -- S3-linhas-por-nome v2 (contra-auditoria NC-01..NC-06). SOMENTE LEITURA.
--- Modelo: antes de executar, __K_IPAD__ e __K_OPAD__ são trocados (preparar.py ou o mesmo procedimento no navegador)
+-- Modelo: antes de executar, os dois marcadores de chave (IPAD e OPAD, entre sublinhados duplos) são trocados (preparar.py ou o mesmo procedimento no navegador)
 -- por (K ⊕ 0x36…) e (K ⊕ 0x5c…), K = chave HMAC aleatória de 256 bits, a mesma nas duas coletas e descartada ao fim.
 -- Nada de chave primária nem conteúdo de linha sai do banco: só HMAC-SHA256 (64 hex), contagens, nomes de colunas
 -- e os carimbos de tempo (timestamp/timestamptz) de cada linha, para a análise do ciclo de vida (NC-06).
