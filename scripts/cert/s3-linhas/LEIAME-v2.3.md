@@ -86,3 +86,20 @@ Execução `46740229014`, commit `9d35137e`: **`S3_LINHAS_V2_3_CERT=PASS`**. A v
 3. O proprietário troca, **na mesma aba**, a conta Neon para a ARBM e executa o **db-2** com a mesma chave.
 4. `apagarChave`, recarregar a aba e conferir o armazenamento.
 5. `compare.py` e laudo. Não se declara equivalência enquanto houver divergência não explicada.
+
+## 8. Adendo v2.3.1 (01/12, 22:03Z): causa real da falha da v2.2, encontrada no teste sintético do coletor
+
+**Como apareceu.** No teste sintético do coletor (condição 1 da autorização), feito sem ler tabela nenhuma, a 13ª instrução, o `DECLARE`, travou do mesmo jeito que a v2.2: a aba não apareceu, o console não mostrou erro e o status ficou em "Connected (13 queries)".
+
+**Isolamento.** Rodei diagnósticos sintéticos, cada um com uma instrução mínima:
+
+| Instrução testada | Resultado |
+|---|---|
+| os 10 `SET` + `BEGIN` + `SELECT` simples | completa |
+| `SELECT string_agg(x, E'\n' …)` | **trava**, igual à v2.2 |
+| `SELECT 'ab c' ~ '^[A-Za-z0-9+/=\s]+$'` | completa |
+| `SELECT string_agg(x, chr(10) …)` | completa |
+
+**Causa:** o editor SQL do console Neon trava em qualquer instrução que tenha uma string de escape `E'…'`. Não é tamanho, timeout nem sessão. A v2.2 tinha `E'\n'` em `tabelas_sha`, e a v2.3 herdou.
+
+**Correção (v2.3.1):** a única mudança é `E'\n'` → `chr(10)` em `tabelas_sha`, que dá o mesmo caractere e o mesmo hash. O comentário da 1ª linha também foi atualizado. O cálculo não mudou. O SHA-256 do SQL passa a ser `db62dae0c8bd79eb2a65d7d07e234e7bedc120206b95352df3a43a71b4e6c9cc`, e o `coletor-navegador.js` foi atualizado com esse hash.

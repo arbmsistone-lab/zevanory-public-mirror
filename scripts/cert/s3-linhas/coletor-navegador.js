@@ -2,7 +2,7 @@
 // Hashes brutos e chave ficam SÓ na memória desta aba; a única saída é a evidência HMAC.
 // Hashes dos arquivos, conferidos aqui antes de qualquer uso:
 const S3V23_SHA = {
-  sql: "39cf04cf86e3cabd5f97eb9dc80ed1048f15b3d412f64f8f7f0a051d6b96cb1a",
+  sql: "db62dae0c8bd79eb2a65d7d07e234e7bedc120206b95352df3a43a71b4e6c9cc",
   recompor: "199bc12564faaf5240876d6d979fb59bb2db425e0da06cad171030c650df92c3",
   transformar: "47b5e145d7823968805aa34275f5b47431f8bfe4f37948ac1eb40c021e5c0a48",
 };

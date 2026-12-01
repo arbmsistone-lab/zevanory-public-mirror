@@ -1,4 +1,4 @@
--- S3-linhas-por-nome v2.3 (TRANSPORTE em partes; cálculo idêntico ao v2.2 certificado).
+-- S3-linhas-por-nome v2.3.1 (TRANSPORTE em partes; cálculo idêntico ao v2.2 certificado; E'\n' -> chr(10): o console Neon trava com strings E'...').
 -- SOMENTE LEITURA. Nenhuma chave nem marcador no texto. Os CTEs alvo..chk são os MESMOS do v2.2 (k, h, ts, sig, n).
 -- Muda só a entrega: um cursor NO SCROLL, numa única transação REPEATABLE READ READ ONLY (um snapshot), entrega
 -- H (cabeçalho), T (metadados da tabela, sem 'r') e P (pedaços do texto JSON de 'r', <= 50.000 caracteres e
@@ -73,7 +73,7 @@ cab AS (SELECT json_build_object(
     'limites', (SELECT json_object_agg(name, setting ORDER BY name) FROM pg_settings WHERE name IN ('statement_timeout','lock_timeout','idle_in_transaction_session_timeout','work_mem')),
     'tx', json_build_object('read_only', current_setting('transaction_read_only'), 'isolamento', current_setting('transaction_isolation')),
     'n_tabelas', (SELECT count(*) FROM fim),
-    'tabelas_sha', (SELECT encode(sha256(convert_to(coalesce(string_agg(s||'.'||t, E'\n' ORDER BY s||'.'||t COLLATE "C"),''),'UTF8')),'hex') FROM fim),
+    'tabelas_sha', (SELECT encode(sha256(convert_to(coalesce(string_agg(s||'.'||t, chr(10) ORDER BY s||'.'||t COLLATE "C"),''),'UTF8')),'hex') FROM fim),
     'n_partes', (SELECT count(*) FROM pchk),
     'linhas_cursor', 1 + (SELECT count(*) FROM fim) + (SELECT count(*) FROM pchk),
     'parte_max_chars', 50000, 'parte_max_bytes', 200000, 'fetch', 10
