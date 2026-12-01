@@ -191,6 +191,7 @@ tests/shorts-ensaio-isolamento.test.mjs 6
 tests/shorts-preparation.test.mjs 10
 tests/shorts-retomada-mutantes.test.mjs 47
 tests/shorts-retomada.test.mjs 15
+tests/shorts-true-peak-margem.test.mjs 2
 tests/shorts-v2-align.test.mjs 22
 tests/shorts-v2-loudnorm.test.mjs 7
 tests/shorts-v2-music-continuity.test.mjs 9
