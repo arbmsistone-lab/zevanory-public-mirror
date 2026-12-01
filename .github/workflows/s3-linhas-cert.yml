@@ -1,0 +1,48 @@
+name: S3 row comparison by column name certification
+
+# Certificação isolada (dados sintéticos, contêineres descartáveis) do S3-linhas-por-nome.sql no PostgreSQL 17 e 18:
+# ordem física de colunas não importa; ausentes, adicionais e divergentes detectados; NULL e tipos tratados.
+on:
+  push:
+    branches: [cert/s3-pgver-signature]
+    paths: [scripts/cert/s3-linhas/**, .github/workflows/s3-linhas-cert.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  cert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      pg17:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: cert }
+        ports: ["5417:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+      pg18:
+        image: postgres:18
+        env: { POSTGRES_PASSWORD: cert }
+        ports: ["5418:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Run on both versions, before and after counterproof mutations
+        env: { PGPASSWORD: cert }
+        run: |
+          set -euo pipefail
+          D=scripts/cert/s3-linhas; mkdir -p out
+          sha256sum $D/S3-linhas-por-nome.sql
+          run() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f $D/S3-linhas-por-nome.sql | awk -F'\t' '$1=="L"{print $2}' > out/$3.json; test -s out/$3.json; }
+          for v in 17 18; do p=54$v
+            psql -h 127.0.0.1 -p $p -U postgres -qAtc "select current_setting('server_version_num')"
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -qc "create database a" -qc "create database b"
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d a -q -f $D/fixture-a.sql
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d b -q -f $D/fixture-b-reordenado.sql
+            run $p a a$v; run $p b b$v
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d b -q -f $D/mutacoes-b.sql
+            run $p b m$v
+          done
+          head -c 600 out/a17.json; echo
+          python3 $D/assert_cert.py out
