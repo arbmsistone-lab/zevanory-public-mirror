@@ -30,7 +30,7 @@ concurrency:
 jobs:
   autorizar:
     if: ${{ github.ref == 'refs/heads/gh-pages' && inputs.nivel_gratuito_confirmado }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # mesmo toolchain validado (ffmpeg/tesseract); ubuntu-latest virou 26.04 em 12/2026
     timeout-minutes: 5
     permissions:
       contents: read
@@ -58,7 +58,7 @@ jobs:
   pedido:
     needs: autorizar
     if: ${{ github.ref == 'refs/heads/gh-pages' && needs.autorizar.outputs.sha != '' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # mesmo toolchain validado (ffmpeg/tesseract); ubuntu-latest virou 26.04 em 12/2026
     timeout-minutes: 5
     permissions:
       contents: read
@@ -88,7 +88,7 @@ jobs:
     needs: [autorizar, pedido]
     if: ${{ github.ref == 'refs/heads/gh-pages' && needs.autorizar.outputs.sha != '' }}
     environment: ensaio-shorts-pr
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # mesmo toolchain validado (ffmpeg/tesseract); ubuntu-latest virou 26.04 em 12/2026
     timeout-minutes: 5
     permissions:
       contents: read
@@ -126,7 +126,7 @@ jobs:
   render:
     needs: [autorizar, voz]
     if: ${{ github.ref == 'refs/heads/gh-pages' && needs.autorizar.outputs.sha != '' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # mesmo toolchain validado (ffmpeg/tesseract); ubuntu-latest virou 26.04 em 12/2026
     timeout-minutes: 30
     permissions:
       contents: read
@@ -173,7 +173,7 @@ jobs:
     needs: [autorizar, render]
     if: ${{ github.ref == 'refs/heads/gh-pages' && needs.autorizar.outputs.sha != '' }}
     environment: ensaio-shorts-pr
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # mesmo toolchain validado (ffmpeg/tesseract); ubuntu-latest virou 26.04 em 12/2026
     timeout-minutes: 15
     permissions:
       contents: read
