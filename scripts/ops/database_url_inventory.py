@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 CONSUMERS = {
     "producao-critica": {
         "DATABASE_URL": (("central-production-deploy.yml", "financial-ddl-readonly-check.yml",
-                          "production-secret-readiness.yml"), "same"),
+                          "owner-chat-readonly-proof.yml", "production-secret-readiness.yml"), "same"),
         "RESTORE_TARGET_DATABASE_URL": (("restore-new-database.yml",), "same"),
     },
     "gh-pages-automacao": {
@@ -43,8 +43,9 @@ CONSUMERS = {
 }
 # Contagem verificada (conferida por tests/test_database_url_inventory.py contra TODOS os workflows):
 #   5 vínculos de segredo  = 4 pares (Environment, segredo) da tabela + DATABASE_URL do Worker `zevanory`;
-#   7 consumidores efetivos = 6 workflows (central-production-deploy, financial-ddl-readonly-check,
-#     production-secret-readiness, restore-new-database, plan-probe, certification-isolated-deploy) + o Worker.
+#   8 consumidores efetivos = 7 workflows (central-production-deploy, financial-ddl-readonly-check,
+#     owner-chat-readonly-proof (#1120/#1121), production-secret-readiness, restore-new-database, plan-probe,
+#     certification-isolated-deploy) + o Worker.
 WORKER_CONSUMER = "worker:zevanory"
 SECRET_BINDINGS = sum(len(t) for t in CONSUMERS.values()) + 1
 EFFECTIVE_CONSUMERS = sum(len(w) for t in CONSUMERS.values() for w, _ in t.values()) + 1
