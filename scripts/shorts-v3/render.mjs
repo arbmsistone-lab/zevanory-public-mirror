@@ -6,7 +6,7 @@ import {readFile,writeFile,mkdir,copyFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {dirname,join,isAbsolute} from 'node:path';
 import MANIFEST from '../../data/musica-licencas.json' with {type:'json'};
-import {command,runAligner,tts,audioMetrics,rmsDb,mixGraph,normalizeTwoPass} from '../shorts-v2/render.mjs';
+import {command,runAligner,tts,audioMetrics,rmsDb,mixGraph,normalizeTwoPass,MIX_TRUE_PEAK_ALVO} from '../shorts-v2/render.mjs';
 import {STYLE} from '../shorts-v2/core.mjs';
 import {writeFileSync,readFileSync} from 'node:fs';
 import {alinharPorFrases,lerSilencios,SILENCIO_DB,SILENCIO_MIN_S} from './frases.mjs';
@@ -205,7 +205,7 @@ export async function renderV3(specPath,base,{geminiKey,config,preview=true,synt
  const track=await licensedTrack({theme:'financas',manifest:MANIFEST});
  const trackPath=join(ROOT,track.arquivo);
  command('ffmpeg',['-y','-i',base+'-voz.wav','-i',trackPath,'-filter_complex',mixGraph(duration),'-map','[mix]','-t',String(duration),base+'-mix-pass1.wav','-map','[reference]','-t',String(duration),base+'-musica-reference.wav','-map','[stem]','-t',String(duration),base+'-musica-ducked.wav']);
- normalizeTwoPass(base+'-mix-pass1.wav',base+'-mix.wav');
+ normalizeTwoPass(base+'-mix-pass1.wav',base+'-mix.wav',{TP:MIX_TRUE_PEAK_ALVO});
  // Quadros desenhados (as medidas do desenho NÃO são usadas na avaliação; quem mede é medir.py no vídeo).
  const desenho=JSON.parse(command('python3',['-E','-P',join(ROOT,'scripts/shorts-v3/quadros.py'),ROOT,join(ROOT,specPath),base+'-quadros']));
  await writeFile(base+'-legendas.ass',legendasV3(words,spec.falas.map(f=>f.texto.split(/\s+/).filter(Boolean).length),voiceDuration));
