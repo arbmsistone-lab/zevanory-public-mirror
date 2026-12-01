@@ -45,7 +45,7 @@ export const ACTIONS = Object.freeze({
   pausar_criativos: { label: "Pausar a autopublicação (blog e Bluesky)", value: "1", done: "Publicação automática pausada. Nada novo sai até você pedir para retomar." },
   retomar_criativos: { label: "Retomar a autopublicação", value: "0", done: "Publicação automática retomada. Os canais voltam a publicar no próximo horário." },
 });
-export const INTENTS = Object.freeze(["status", "vendas", "problemas", "pausar", "retomar", "ajuda"]);
+export const INTENTS = Object.freeze(["status", "vendas", "problemas", "pausar", "retomar", "ajuda", "geral"]);
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
 const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -164,7 +164,26 @@ function problemsText(facts) {
   const failing = [...findStoppedChannels(facts).map((s) => s.text), ...(facts.vigia || []).filter((o) => o.health === "falha").map((o) => o.text.split("\n")[0] + (o.fix ? " → " + o.fix : ""))];
   return failing.length ? ["O que está com problema agora:", ...failing.map((t) => "• " + t)].join("\n") : "Está tudo funcionando no que eu acompanho: canais de publicação, tarefas automáticas, e-mails de pós-venda e verificações do código. O que eu não consigo ver, não conto como funcionando.";
 }
-const HELP = "Sou o Epaminondas, quem cuida da ZEVANORY com você. Pode me perguntar: \"status\" (o que foi publicado hoje), \"vendas\", \"o que está parado\", ou pedir para \"pausar\" ou \"retomar\" a publicação automática. Também aviso sozinho quando algo parar, falhar ou entrar uma venda. Só digo que resolveu quando vejo que voltou ao normal.";
+// Situação geral: junta, sem nenhuma leitura nova, o que as outras respostas já leem (publicações, vendas, problemas
+// e o vigia). Cada parte que não pôde ser lida aparece como "não consegui ver"; nada é contado como saudável sem dado.
+function generalText(facts) {
+  const lines = [`Situação geral da ZEVANORY (${facts.day}):`];
+  if (facts.snap) {
+    const rows = facts.snap.today.filter((r) => obj(r) && Object.hasOwn(EXPECTED_HOUR, r.channel));
+    const ok = rows.filter((r) => r.status === "publicado").length;
+    lines.push(`• Publicação: ${ok} de ${rows.length} canais com publicação hoje; publicação automática ${facts.pause}.`);
+  } else lines.push("• Publicação: não consegui ver as publicações de hoje.");
+  if (!facts.sales.ok) lines.push("• Vendas: não consegui ler o registro de vendas.");
+  else if (!facts.sales.value) lines.push("• Vendas: nenhuma venda pela Hotmart até agora.");
+  else { const t = facts.sales.value.byDay?.[facts.day]; lines.push(`• Vendas: ${facts.sales.value.totals.approved} aprovadas no total (${brl(facts.sales.value.totals.grossCents)}); hoje ${t ? t.approved : 0}.`); }
+  const stopped = findStoppedChannels(facts), obs = facts.vigia || [];
+  const fails = obs.filter((o) => o.health === "falha"), healthy = obs.filter((o) => o.health === "saudavel");
+  const n = new Set([...stopped.map((x) => "canal:" + x.channel), ...fails.map((o, i) => o.key || "obs:" + i)]).size;
+  lines.push(n ? `• Problemas abertos: ${n} (pergunte "o que está parado" para ver cada um).` : "• Problemas abertos: nenhum no que eu acompanho.");
+  lines.push(obs.length ? `• Verificações automáticas: ${healthy.length} saudáveis, ${fails.length} com falha, de ${obs.length} que eu acompanho.` : "• Verificações automáticas: sem leitura agora; não conto como saudável.");
+  return lines.join("\n");
+}
+const HELP = "Sou o Epaminondas, quem cuida da ZEVANORY com você. Pode me perguntar: \"situação\" (visão geral), \"status\" (o que foi publicado hoje), \"vendas\", \"o que está parado\", ou pedir para \"pausar\" ou \"retomar\" a publicação automática. Também aviso sozinho quando algo parar, falhar ou entrar uma venda. Só digo que resolveu quando vejo que voltou ao normal.";
 const UNKNOWN = "Ainda não sei responder isso com dados seguros, então não vou inventar. " + HELP;
 
 export function intentOf(text) {
@@ -173,6 +192,7 @@ export function intentOf(text) {
   if (/\b(pausa|pausar|para[r]? tudo|suspend)/.test(t)) return "pausar";
   if (/\b(vend|faturou|faturamento|receita|compra)/.test(t)) return "vendas";
   if (/\b(parad|problema|falh|erro|alerta|quebr)/.test(t)) return "problemas";
+  if (/\b(situac|panorama|visao geral|geral|como (esta|vai|anda)|tudo bem)/.test(t)) return "geral";
   if (/\b(status|publicou|publicac|canais|canal|postou|hoje)/.test(t)) return "status";
   if (/\b(ajuda|comando|o que voce faz|menu)\b/.test(t)) return "ajuda";
   return "livre";
@@ -192,17 +212,18 @@ export async function classifyWithAi(env, sql, text, day) {
   try { await ensureSiteChatSchema(sql); if (!(await reserveChatNeurons(sql))) return "livre"; } catch { return "livre"; }
   try {
     const r = await Promise.race([
-      env.AI.run(AI_MODEL, { messages: [{ role: "system", content: "Classifique a mensagem do dono da empresa em UMA palavra desta lista e responda só a palavra: status, vendas, problemas, ajuda, nenhum. status = o que foi publicado; vendas = vendas e receita; problemas = algo parado ou com erro; ajuda = o que você sabe fazer." }, { role: "user", content: text.slice(0, 400) }], max_tokens: 4, temperature: 0 }),
+      env.AI.run(AI_MODEL, { messages: [{ role: "system", content: "Classifique a mensagem do dono da empresa em UMA palavra desta lista e responda só a palavra: geral, status, vendas, problemas, ajuda, nenhum. geral = situação geral ou visão de conjunto da empresa; status = o que foi publicado; vendas = vendas e receita; problemas = algo parado ou com erro; ajuda = o que você sabe fazer." }, { role: "user", content: text.slice(0, 400) }], max_tokens: 4, temperature: 0 }),
       new Promise((_, rej) => setTimeout(() => rej(new Error("ai_timeout")), 6000)),
     ]);
     const word = String(r?.response || "").trim().toLowerCase().replace(/[^a-z]/g, "");
-    return ["status", "vendas", "problemas", "ajuda"].includes(word) ? word : "livre";
+    return ["geral", "status", "vendas", "problemas", "ajuda"].includes(word) ? word : "livre";
   } catch { return "livre"; }
 }
 
 export async function answer(env, sql, text, facts) {
   let intent = intentOf(text);
   if (intent === "livre") intent = await classifyWithAi(env, sql, text, facts.day);
+  if (intent === "geral") return { text: generalText(facts) };
   if (intent === "status") return { text: statusText(facts) };
   if (intent === "vendas") return { text: salesText(facts) };
   if (intent === "problemas") return { text: problemsText(facts) };
