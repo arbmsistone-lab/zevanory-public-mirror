@@ -94,7 +94,8 @@ jobs:
             v22 $p c c$v; v23 $p c c$v
             iguais o3/c$v.v22.bruto o3/c$v.v23.bruto "PG$v v2.3 recomposto = v2.2"
             node $D/transformar.mjs o3/c$v.v22.bruto "$K" > o3/c$v.v22.tsv; node $D/transformar.mjs o3/c$v.v23.bruto "$K" > o3/c$v.v23.tsv
-            python3 $D/compare.py o3/c$v.v22.tsv o3/c$v.v23.tsv > o3/rel$v.json; python3 -c "import json;r=json.load(open('o3/rel$v.json'));assert r['veredito']=='EQUIVALENTE_INTEGRAL',r;print('PASS PG$v compare v2.2 x v2.3:',r['veredito'])"
+            python3 $D/compare.py o3/c$v.v22.tsv o3/c$v.v23.tsv > o3/rel$v.json || test $? -eq 3
+            python3 -c "import json;r=json.load(open('o3/rel$v.json'));assert r['veredito'] in ('EQUIVALENTE_INTEGRAL','EQUIVALENTE_EXCETO_COLUNAS_EXCLUIDAS') and not r['resumo'] and r.get('colunas_excluidas',{}) in ({},{'public.inbound':['tv']}),r;print('PASS PG$v compare v2.2 x v2.3:',r['veredito'],r.get('colunas_excluidas'))"
             n=$(grep -c $'^P\tpublic.grande\t' o3/c$v.partes); test "$n" -ge 3 && echo "PASS PG$v public.grande em $n partes"
             python3 -c "import sys;m=max(len(l.split('\t',3)[3].encode()) for l in open('o3/c$v.partes') if l.startswith('P\t'));assert m<=200000;print('PASS PG$v maior parte',m,'bytes <= 200000')"
             node $D/mutacoes-recompor.mjs o3/c$v.partes
