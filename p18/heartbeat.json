@@ -1,19 +1,19 @@
 {
   "schema": "zevanory.p18.heartbeat.v1",
-  "last_success_at": "2026-12-01T18:27:43.235Z",
-  "run_id": "46714549756",
-  "run_started_at": "2026-12-01T18:25:36.451Z",
-  "last_probe_at": "2026-12-01T18:27:42.811Z",
+  "last_success_at": "2026-12-01T18:32:22.824Z",
+  "run_id": "46715535008",
+  "run_started_at": "2026-12-01T18:30:37.573Z",
+  "last_probe_at": "2026-12-01T18:32:22.337Z",
   "up": true,
   "open_incident": null,
   "stale_after_min": 15,
   "event": "workflow_dispatch",
-  "window_id": "p18w-20261201T1825Z",
-  "start_window_id": "p18w-20261201T1825Z",
+  "window_id": "p18w-20261201T1830Z",
+  "start_window_id": "p18w-20261201T1830Z",
   "dispatch_source": "cloudflare-cron",
-  "dispatched_at": "2026-12-01T18:25:24.579Z",
-  "dispatch_to_start_s": 12,
+  "dispatched_at": "2026-12-01T18:30:24.615Z",
+  "dispatch_to_start_s": 13,
   "cf_first_proof_at": "2026-10-26T19:00:33.688Z",
   "perf_state": "CRITICO",
-  "open_perf_incident": null
+  "open_perf_incident": "p18perf-2026-12-01T18:31:20.865Z"
 }
