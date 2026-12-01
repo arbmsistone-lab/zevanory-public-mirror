@@ -1,7 +1,8 @@
 name: S3 row comparison by column name certification
 
-# Certificação isolada (dados sintéticos, contêineres descartáveis) do S3-linhas-por-nome.sql no PostgreSQL 17 e 18:
-# ordem física de colunas não importa; ausentes, adicionais e divergentes detectados; NULL e tipos tratados.
+# Certificação isolada (dados sintéticos, contêineres descartáveis) do S3-linhas-por-nome.sql v2 no PostgreSQL 17 e 18.
+# Prova NC-01..NC-06 da contra-auditoria: pseudônimos HMAC, SHA-256 integral, validação e rejeição de evidências,
+# comparador sem falso "equivalente", limites efetivos verificados antes da coleta, registro e classificação por ciclo de vida.
 on:
   push:
     branches: [cert/s3-pgver-signature]
@@ -28,21 +29,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Run on both versions, before and after counterproof mutations
+      - name: Run on both versions, guards that must fail, counterproofs
         env: { PGPASSWORD: cert }
         run: |
           set -euo pipefail
-          D=scripts/cert/s3-linhas; mkdir -p out
-          sha256sum $D/S3-linhas-por-nome.sql
-          run() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f $D/S3-linhas-por-nome.sql | awk -F'\t' '$1=="L"{print $2}' > out/$3.json; test -s out/$3.json; }
+          D=scripts/cert/s3-linhas; mkdir -p out run
+          echo "MODELO_SHA256=$(sha256sum $D/S3-linhas-por-nome.sql | cut -c1-64)"
+          K=$(python3 -c 'import secrets;print(secrets.token_hex(32))'); K2=$(python3 -c 'import secrets;print(secrets.token_hex(32))')
+          echo "::add-mask::$K"; echo "::add-mask::$K2"
+          python3 $D/preparar.py $D/S3-linhas-por-nome.sql "$K" > run/ok.sql
+          KI=$(python3 -c "import sys;sys.path.insert(0,'$D');from preparar import derivar;print(derivar('$K')[0])")
+          KO=$(python3 -c "import sys;sys.path.insert(0,'$D');from preparar import derivar;print(derivar('$K')[1])")
+          # a execução difere do modelo só nos marcadores
+          test "$(sed -e "s/$KI/__K_IPAD__/g" -e "s/$KO/__K_OPAD__/g" run/ok.sql | sha256sum)" = "$(sha256sum < $D/S3-linhas-por-nome.sql)"
+          # chave inconsistente (ipad de K, opad de K2) e limites removidos: precisam falhar antes da coleta
+          KO2=$(python3 -c "import sys;sys.path.insert(0,'$D');from preparar import derivar;print(derivar('$K2')[1])")
+          sed -e "s/__K_IPAD__/$KI/g" -e "s/__K_OPAD__/$KO2/g" $D/S3-linhas-por-nome.sql > run/chave-errada.sql
+          grep -v -E "^SET (statement_timeout|lock_timeout|idle_in_transaction_session_timeout|work_mem) " run/ok.sql > run/sem-limites.sql
+          sed -e "s/'120s'/'600s'/" run/ok.sql > run/limite-alterado.sql
+          cp $D/S3-linhas-por-nome.sql run/modelo-sem-chave.sql
+          run() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f run/ok.sql > out/$3.raw
+                  grep -q $'^G\tLIMITES_OK\tTX_OK\tCHAVE_OK$' out/$3.raw; grep -E $'^(H|T)\t' out/$3.raw > out/$3.tsv; test -s out/$3.tsv; }
+          deve_falhar() { if psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d a -qAt -F $'\t' -f run/$2.sql > out/f-$2-$1.raw 2> out/f-$2-$1.err; then echo "FAIL guarda $2 PG$1 não falhou"; exit 1; fi
+                          if grep -qE $'^(H|T)\t' out/f-$2-$1.raw; then echo "FAIL guarda $2 PG$1 coletou dados"; exit 1; fi
+                          echo "PASS guarda $2 PG$1 falhou antes da coleta: $(grep -oE 'ERRO_[A-Z_]+|invalid hexadecimal[^\"]*' out/f-$2-$1.err | head -1)"; }
           for v in 17 18; do p=54$v
             psql -h 127.0.0.1 -p $p -U postgres -qAtc "select current_setting('server_version_num')"
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -qc "create database a" -qc "create database b"
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d a -q -f $D/fixture-a.sql
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d b -q -f $D/fixture-b-reordenado.sql
             run $p a a$v; run $p b b$v
+            sleep 1
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d b -q -f $D/mutacoes-b.sql
             run $p b m$v
+            for g in modelo-sem-chave chave-errada sem-limites limite-alterado; do deve_falhar $p $g; done
           done
-          head -c 600 out/a17.json; echo
-          python3 $D/assert_cert.py out
+          grep -c $'^T\t' out/a17.tsv; head -c 400 out/a17.tsv; echo
+          python3 $D/assert_cert.py out "$KI" "$KO"
+          python3 $D/compare.py out/a17.tsv out/m17.tsv > out/rel-m17.json || test $? -eq 1
+          python3 -c "import json;r=json.load(open('out/rel-m17.json'));print('RESUMO_CONTRAPROVA',json.dumps(r['resumo'],ensure_ascii=False),'indeterminados',r['indeterminados'])"
