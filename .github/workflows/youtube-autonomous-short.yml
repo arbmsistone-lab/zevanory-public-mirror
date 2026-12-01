@@ -59,7 +59,7 @@ jobs:
         run: scripts/ci/instalar-midia.sh "ffmpeg fonts-dejavu-core fonts-inter" && fc-match -f "%{file}\n" "Inter:style=ExtraBold"
       - name: Local forced alignment (no paid service)
         timeout-minutes: 20
-        run: timeout 900 python3 -m pip install --user --timeout 60 --retries 5 stable-ts==2.19.1 Pillow==12.0.0
+        run: timeout -k 20 600 python3 -m pip install --user --timeout 60 --retries 5 stable-ts==2.19.1 Pillow==12.0.0
       - name: Unit tests (plan, idempotency, recording)
         run: node --test tests/youtube-daily-short.test.mjs tests/short-crosspost.test.mjs
       - name: Render, gate and publish today's Short

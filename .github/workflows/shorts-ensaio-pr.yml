@@ -154,11 +154,11 @@ jobs:
       - name: Install local media and alignment tools
         timeout-minutes: 20
         run: |
-          # inline (definição confiável do workflow, não do PR): tempo-limite e novas tentativas no apt e no pip
-          A="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=180"
-          for i in 1 2 3; do timeout 300 sudo apt-get $A update -qq && timeout 600 sudo apt-get $A install -y ffmpeg fonts-inter tesseract-ocr tesseract-ocr-por && ok=1 && break; echo "::warning::apt tentativa $i falhou"; sleep $((i*15)); done
+          # inline (definição confiável do workflow, não do PR): tempo-limite DENTRO do sudo e novas tentativas no apt e no pip
+          A="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60"
+          for i in 1 2 3; do sudo timeout -k 20 90 apt-get $A update -qq && sudo timeout -k 20 240 apt-get $A install -y ffmpeg fonts-inter tesseract-ocr tesseract-ocr-por && ok=1 && break; echo "::warning::apt tentativa $i falhou"; sleep $((i*10)); done
           test "${ok:-0}" = 1
-          timeout 900 python3 -m pip install --user --timeout 60 --retries 5 stable-ts==2.19.1 Pillow==12.0.0 numpy==2.2.6
+          timeout -k 20 600 python3 -m pip install --user --timeout 60 --retries 5 stable-ts==2.19.1 Pillow==12.0.0 numpy==2.2.6
       - name: Render with the PR code using the generated voice (no secrets, never uploads)
         run: node scripts/shorts-v3/ensaio-fases.mjs render "$RUNNER_TEMP/shorts-ensaio" "$RUNNER_TEMP/voz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
