@@ -21,7 +21,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
-VERSAO = "S3-linhas-v2"
+VERSAO = "S3-linhas-v2.2"
 CRIACAO = re.compile(r"(creat|insert|inser|receb|received|criad)", re.I)
 ATUALIZ = re.compile(r"(updat|modif|atualiz|changed)", re.I)
 EXPIRA = re.compile(r"(expir|valid_until|vence|ttl)", re.I)

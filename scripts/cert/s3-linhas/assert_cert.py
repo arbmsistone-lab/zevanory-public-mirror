@@ -7,7 +7,7 @@ import json, sys, re, hashlib
 sys.path.insert(0, "scripts/cert/s3-linhas")
 from compare import carregar, comparar, Rejeitada
 
-d, segredo_ki, segredo_ko = sys.argv[1], sys.argv[2], sys.argv[3]
+d, chave_hex = sys.argv[1], sys.argv[2]
 txt = lambda n: open(f"{d}/{n}.tsv", encoding="utf-8").read()
 ok = True
 def check(cond, msg):
@@ -39,7 +39,12 @@ check(T(txt("a17")) == T(txt("a18")) and T(txt("b17")) == T(txt("b18")), "regist
 
 todas = "".join(txt(n) for n in ("a17", "a18", "b17", "b18", "m17", "m18"))
 check("exemplo.invalid" not in todas and "ana@" not in todas, "NC-01: nenhum valor de chave primária (e-mails fictícios) na evidência")
-check(segredo_ki not in todas and segredo_ko not in todas, "NC-01: material da chave HMAC ausente da evidência")
+check(chave_hex not in todas, "NC-01: chave HMAC ausente da evidência")
+sqltxt = open("scripts/cert/s3-linhas/S3-linhas-por-nome.sql", encoding="utf-8").read()
+check("__K_" not in sqltxt and chave_hex not in sqltxt and "decode(%L,'hex')" not in sqltxt, "v2.2: o texto executado no banco não contém chave nem marcador (nada a reter no histórico)")
+bruto = "".join(open(f"{d}/{n}.bruto", encoding="utf-8").read() for n in ("a17", "m17"))
+k_bruto = hashlib.sha256(b'k:["ana@exemplo.invalid"]').hexdigest()
+check(k_bruto in bruto and k_bruto not in todas, "v2.2: hash sem chave existe só na saída bruta em memória; a evidência persistida tem só HMAC")
 check("falha \"x\"" not in todas and "a0eebc99" not in todas, "NC-01: nenhum conteúdo de linha na evidência")
 A = carregar(txt("a17"), "A")
 hs = [e[1] for t in A["tabs"].values() for e in t["r"]] + [e[0] for t in A["tabs"].values() for e in t["r"] if e[0]]
@@ -91,7 +96,7 @@ rejeita(lambda: carregar(troca_tabela(base, "public.inbound", lambda d: d["r"][0
 rejeita(lambda: carregar("\n".join(l for l in base.splitlines() if not l.startswith("T\tpublic.multi\t")), "X"), "inventário", "tabela omitida do inventário")
 rejeita(lambda: carregar(base[: len(base) - 40], "X"), "JSON|3 campos", "saída truncada")
 rejeita(lambda: carregar(base + "\n" + base.splitlines()[0], "X"), "duplicado", "cabeçalho duplicado")
-rejeita(lambda: carregar(base.replace("S3-linhas-v2", "S3-linhas-v1", 1), "X"), "versão", "versão do método diferente")
+rejeita(lambda: carregar(base.replace("S3-linhas-v2.2", "S3-linhas-v1", 1), "X"), "versão", "versão do método diferente")
 outra = carregar(base, "A"); outra["cab"] = dict(outra["cab"], chave_fp="f" * 64)
 rejeita(lambda: comparar(outra, carregar(b2, "B")), "chaves HMAC", "coletas com chaves diferentes")
 # Cenário reproduzido pela contra-auditoria: duas listas incompletas com assinaturas gerais diferentes.
@@ -108,9 +113,6 @@ rejeita(lambda: comparar(A2, B2), "assinaturas iguais com diferenças", "assinat
 
 
 # Ajustes finais da contra-auditoria v2.
-# (1) Reconhecimento: IPAD e OPAD permitem recuperar K (K = IPAD[:32] XOR 0x36). O procedimento trata IPAD/OPAD como a própria chave.
-k_rec = bytes(b ^ 0x36 for b in bytes.fromhex(segredo_ki)[:32])
-check(bytes(b ^ 0x5C for b in k_rec + b"\0" * 32).hex() == segredo_ko, "reconhecido: K é recuperável do IPAD (e do OPAD); IPAD/OPAD = material de chave")
 # (2) Identidade das colunas excluídas e dos demais metadados.
 for campo, valor in (("excl", []), ("excl", ["tv", "outra"]), ("ts", ["created_at"]), ("cols", ["email"]), ("pk", ["state"])):
     A3, B3 = carregar(base, "A"), carregar(b2, "B")
@@ -139,5 +141,5 @@ for nome_c, f, motivo in (
     rejeita(lambda: carregar(cab_mut(f), "X"), motivo, f"cabeçalho {nome_c}")
 rejeita(lambda: comparar(carregar(base, "A"), carregar(base, "B")), "mesma coleta", "a mesma coleta como A e B")
 
-print("S3_LINHAS_V2_1_CERT=" + ("PASS" if ok else "FAIL"))
+print("S3_LINHAS_V2_2_CERT=" + ("PASS" if ok else "FAIL"))
 sys.exit(0 if ok else 1)

@@ -29,30 +29,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Run on both versions, guards that must fail, counterproofs
+      - name: Run on both versions (v2.2, HMAC outside the database), guards that must fail, counterproofs
         env: { PGPASSWORD: cert }
         run: |
           set -euo pipefail
           D=scripts/cert/s3-linhas; mkdir -p out run
           echo "MODELO_SHA256=$(sha256sum $D/S3-linhas-por-nome.sql | cut -c1-64)"
+          echo "TRANSFORMAR_SHA256=$(sha256sum $D/transformar.mjs | cut -c1-64)"
           K=$(python3 -c 'import secrets;print(secrets.token_hex(32))'); K2=$(python3 -c 'import secrets;print(secrets.token_hex(32))')
           echo "::add-mask::$K"; echo "::add-mask::$K2"
-          python3 $D/preparar.py $D/S3-linhas-por-nome.sql "$K" > run/ok.sql
-          KI=$(python3 -c "import sys;sys.path.insert(0,'$D');from preparar import derivar;print(derivar('$K')[0])")
-          KO=$(python3 -c "import sys;sys.path.insert(0,'$D');from preparar import derivar;print(derivar('$K')[1])")
-          # a execução difere do modelo só nos marcadores
-          test "$(sed -e "s/$KI/__K_IPAD__/g" -e "s/$KO/__K_OPAD__/g" run/ok.sql | sha256sum)" = "$(sha256sum < $D/S3-linhas-por-nome.sql)"
-          # chave inconsistente (ipad de K, opad de K2) e limites removidos: precisam falhar antes da coleta
-          KO2=$(python3 -c "import sys;sys.path.insert(0,'$D');from preparar import derivar;print(derivar('$K2')[1])")
-          sed -e "s/__K_IPAD__/$KI/g" -e "s/__K_OPAD__/$KO2/g" $D/S3-linhas-por-nome.sql > run/chave-errada.sql
-          grep -v -E "^SET (statement_timeout|lock_timeout|idle_in_transaction_session_timeout|work_mem) " run/ok.sql > run/sem-limites.sql
-          sed -e "s/'120s'/'600s'/" run/ok.sql > run/limite-alterado.sql
-          cp $D/S3-linhas-por-nome.sql run/modelo-sem-chave.sql
-          run() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f run/ok.sql > out/$3.raw
-                  grep -q $'^G\tLIMITES_OK\tTX_OK\tCHAVE_OK$' out/$3.raw; grep -E $'^(H|T)\t' out/$3.raw > out/$3.tsv; test -s out/$3.tsv; }
+          grep -v -E "^SET (statement_timeout|lock_timeout|idle_in_transaction_session_timeout|work_mem) " $D/S3-linhas-por-nome.sql > run/sem-limites.sql
+          sed -e "s/'120s'/'600s'/" $D/S3-linhas-por-nome.sql > run/limite-alterado.sql
+          run() { psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d $2 -qAt -F $'\t' -f $D/S3-linhas-por-nome.sql > out/$3.raw
+                  grep -q $'^G\tLIMITES_OK\tTX_OK$' out/$3.raw; grep -E $'^(H|T)\t' out/$3.raw > out/$3.bruto; test -s out/$3.bruto
+                  node $D/transformar.mjs out/$3.bruto "$K" > out/$3.tsv; test -s out/$3.tsv; }
           deve_falhar() { if psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $1 -U postgres -d a -qAt -F $'\t' -f run/$2.sql > out/f-$2-$1.raw 2> out/f-$2-$1.err; then echo "FAIL guarda $2 PG$1 não falhou"; exit 1; fi
                           if grep -qE $'^(H|T)\t' out/f-$2-$1.raw; then echo "FAIL guarda $2 PG$1 coletou dados"; exit 1; fi
-                          echo "PASS guarda $2 PG$1 falhou antes da coleta: $(grep -oE 'ERRO_[A-Z_]+|invalid hexadecimal[^\"]*' out/f-$2-$1.err | head -1)"; }
+                          echo "PASS guarda $2 PG$1 falhou antes da coleta: $(grep -oE 'ERRO_[A-Z_]+' out/f-$2-$1.err | head -1)"; }
           for v in 17 18; do p=54$v
             psql -h 127.0.0.1 -p $p -U postgres -qAtc "select current_setting('server_version_num')"
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -qc "create database a" -qc "create database b"
@@ -62,10 +55,16 @@ jobs:
             sleep 1
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $p -U postgres -d b -q -f $D/mutacoes-b.sql
             run $p b m$v
-            for g in modelo-sem-chave chave-errada sem-limites limite-alterado; do deve_falhar $p $g; done
+            for g in sem-limites limite-alterado; do deve_falhar $p $g; done
           done
-          grep -c $'^T\t' out/a17.tsv; head -c 400 out/a17.tsv; echo
-          python3 $D/assert_cert.py out "$KI" "$KO"
+          # bruto adulterado: o transformador recusa antes do HMAC
+          python3 -c "import json,sys;L=open('out/a17.bruto').read().splitlines();i=[n for n,l in enumerate(L) if l.startswith('T\tpublic.inbound')][0];a,b,c=L[i].split('\t',2);d=json.loads(c);d['r'].pop();d['n']=len(d['r']);L[i]=a+'\t'+b+'\t'+json.dumps(d);open('out/adulterado.bruto','w').write('\n'.join(L))"
+          if node $D/transformar.mjs out/adulterado.bruto "$K" > /dev/null 2> out/adult.err; then echo "FAIL transformador aceitou bruto adulterado"; exit 1; else echo "PASS transformador recusou bruto adulterado: $(cat out/adult.err | head -c 80)"; fi
+          # chaves diferentes nas duas coletas: rejeitado
+          node $D/transformar.mjs out/b17.bruto "$K2" > out/b17k2.tsv
+          if python3 $D/compare.py out/a17.tsv out/b17k2.tsv > /dev/null; then echo "FAIL chaves diferentes aceitas"; exit 1; else test $? -eq 2 && echo "PASS chaves diferentes rejeitadas"; fi
+          grep -c $'^T\t' out/a17.tsv; head -c 300 out/a17.tsv; echo
+          python3 $D/assert_cert.py out "$K"
           python3 $D/compare.py out/a17.tsv out/m17.tsv > out/rel-m17.json || test $? -eq 1
           python3 -c "import json;r=json.load(open('out/rel-m17.json'));print('RESUMO_CONTRAPROVA',r['veredito'],json.dumps(r['resumo'],ensure_ascii=False),'pendentes',r['diferencas_pendentes_de_analise'])"
           python3 $D/compare.py out/a17.tsv out/b18.tsv > out/rel-ab.json || test $? -eq 3
