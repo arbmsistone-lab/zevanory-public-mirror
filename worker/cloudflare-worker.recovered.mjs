@@ -1,3 +1,4 @@
+import { coalescedDbHealth } from "./db-health-coalesce.mjs";
 import { saveWhatsappObservation } from "./voice-operational-audit.mjs";
 import { databaseHostSha256 } from "./database-identity.mjs";
 import { diarioSombra, eventoPedidoCriado, eventoPagamento, eventoEntrega } from "./diario-sombra.mjs";
@@ -9548,33 +9549,41 @@ async function healthProbe(req, res) {
     operationalLog(context, 405, "method_not_allowed");
     return res.end(JSON.stringify({ error: "method_not_allowed", request_id: context.requestId }));
   }
-  let databaseReachable = false, schema = assessSchemaIntegrity(), schemaCheckError = false;
+  let databaseReachable = false, schema = assessSchemaIntegrity(), schemaCheckError = false, databaseCheckedAt = null, databaseCheckCached = false;
   if (process.env.DATABASE_URL) {
-    const sql = cs(process.env.DATABASE_URL);
-    try {
-      const ping = await sql.query("select 1::int as ok");
-      databaseReachable = ping[0]?.ok === 1;
-    } catch {
-      databaseReachable = false;
-    }
-    if (databaseReachable) {
+    const liveCheck = async () => {
+      let reachable = false, sch = assessSchemaIntegrity(), schErr = false;
+      const sql = cs(process.env.DATABASE_URL);
       try {
-        const [tables, migrations] = await Promise.all([sql.query("select table_name from information_schema.tables where table_schema='public'"), sql.query("select migration_id from schema_migrations order by migration_id")]);
-        schema = assessSchemaIntegrity({ tableNames: tables.map((row) => row.table_name), migrationIds: migrations.map((row) => row.migration_id) });
+        const ping = await sql.query("select 1::int as ok");
+        reachable = ping[0]?.ok === 1;
       } catch {
-        schemaCheckError = true;
-        schema = assessSchemaIntegrity();
+        reachable = false;
       }
-    }
+      if (reachable) {
+        try {
+          const [tables, migrations] = await Promise.all([sql.query("select table_name from information_schema.tables where table_schema='public'"), sql.query("select migration_id from schema_migrations order by migration_id")]);
+          sch = assessSchemaIntegrity({ tableNames: tables.map((row) => row.table_name), migrationIds: migrations.map((row) => row.migration_id) });
+        } catch {
+          schErr = true;
+          sch = assessSchemaIntegrity();
+        }
+      }
+      return { databaseReachable: reachable, schema: sch, schemaCheckError: schErr };
+    };
+    // P0 cota Neon: worker/db-health-coalesce.mjs (só com vendas próprias comprovadamente fechadas; falha nunca é reaproveitada).
+    const r = await coalescedDbHealth({ run: liveCheck, economy: globalThis.__ZEVANORY_DB_ECONOMY__ === true, cache: globalThis.caches?.default });
+    ({ databaseReachable, schema, schemaCheckError } = r);
+    databaseCheckedAt = r.checkedAt; databaseCheckCached = r.cached === true;
   }
   const health = buildSystemHealth({ databaseReachable, schemaReady: schema.ready });
   res.statusCode = health.ready ? 200 : 503;
   operationalLog(context, res.statusCode, health.ready ? "readiness_ok" : "readiness_degraded", { database_reachable: databaseReachable, schema_ready: schema.ready, schema_check_error: schemaCheckError });
   // B07 T4 (classe B): identidade não secreta do banco — sha256 do host normalizado; nunca usuário/senha/banco.
   const databaseHostHash = databaseHostSha256(process.env.DATABASE_URL);
-  const full = { ...health, schema, schema_check_error: schemaCheckError, database_host_sha256: databaseHostHash, request_id: context.requestId };
+  const full = { ...health, schema, schema_check_error: schemaCheckError, database_checked_at: databaseCheckedAt, database_check_cached: databaseCheckCached, database_host_sha256: databaseHostHash, request_id: context.requestId };
   if (!isPublicDeploymentRequest(req)) return res.end(JSON.stringify(full));
-  const publicHealth = { service: health.service, live: health.live, ready: health.ready, checks: { database_reachable: health.checks.database_reachable, schema_ready: health.checks.schema_ready, public_base_url_valid: health.checks.public_base_url_valid, commercial_safety_locked: health.checks.commercial_safety_locked }, schema: { ready: schema.ready, required_tables: schema.required_tables, required_migrations: schema.required_migrations, missing_tables_count: Array.isArray(schema.missing_tables) ? schema.missing_tables.length : null, missing_migrations_count: Array.isArray(schema.missing_migrations) ? schema.missing_migrations.length : null }, commercial_controls: { enabled: Object.values(health.commercial_switches || {}).filter(Boolean).length, total: Object.keys(health.commercial_switches || {}).length }, database_host_sha256: databaseHostHash, request_id: context.requestId };
+  const publicHealth = { service: health.service, live: health.live, ready: health.ready, checks: { database_reachable: health.checks.database_reachable, schema_ready: health.checks.schema_ready, public_base_url_valid: health.checks.public_base_url_valid, commercial_safety_locked: health.checks.commercial_safety_locked }, schema: { ready: schema.ready, required_tables: schema.required_tables, required_migrations: schema.required_migrations, missing_tables_count: Array.isArray(schema.missing_tables) ? schema.missing_tables.length : null, missing_migrations_count: Array.isArray(schema.missing_migrations) ? schema.missing_migrations.length : null }, commercial_controls: { enabled: Object.values(health.commercial_switches || {}).filter(Boolean).length, total: Object.keys(health.commercial_switches || {}).length }, database_checked_at: databaseCheckedAt, database_check_cached: databaseCheckCached, database_host_sha256: databaseHostHash, request_id: context.requestId };
   return res.end(JSON.stringify(publicHealth));
 }
 __name(healthProbe, "healthProbe");
