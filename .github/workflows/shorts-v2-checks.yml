@@ -35,7 +35,7 @@ jobs:
   # Prova de fluxo completo do v3 (GPT-6, 15/11): roteiro real -> validação -> voz simulada -> MP4 -> OCR real ->
   # avaliador do mesmo SHA com júri simulado. Job próprio, em paralelo à calibração (sem credenciais, sem rede de TTS).
   fluxo-v3:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -57,7 +57,7 @@ jobs:
   # (SHA-256 conferido) e passa pelo MESMO caminho do render do ensaio, com o MESMO alinhador (stable-ts 2.19.1, Whisper
   # base/small, instalação igual à do shorts-ensaio-pr.yml). Sem credenciais, sem gerar voz, sem Gemini, sem vaga.
   alinhamento-real:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -73,7 +73,7 @@ jobs:
       - name: Real voice of ensaio 43785769084 through the ensaio render path
         run: node --test tests/media/alinhamento-voz-real.test.mjs
   media:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
