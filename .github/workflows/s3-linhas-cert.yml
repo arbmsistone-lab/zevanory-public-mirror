@@ -67,4 +67,6 @@ jobs:
           grep -c $'^T\t' out/a17.tsv; head -c 400 out/a17.tsv; echo
           python3 $D/assert_cert.py out "$KI" "$KO"
           python3 $D/compare.py out/a17.tsv out/m17.tsv > out/rel-m17.json || test $? -eq 1
-          python3 -c "import json;r=json.load(open('out/rel-m17.json'));print('RESUMO_CONTRAPROVA',json.dumps(r['resumo'],ensure_ascii=False),'indeterminados',r['indeterminados'])"
+          python3 -c "import json;r=json.load(open('out/rel-m17.json'));print('RESUMO_CONTRAPROVA',r['veredito'],json.dumps(r['resumo'],ensure_ascii=False),'pendentes',r['diferencas_pendentes_de_analise'])"
+          python3 $D/compare.py out/a17.tsv out/b18.tsv > out/rel-ab.json || test $? -eq 3
+          python3 -c "import json;r=json.load(open('out/rel-ab.json'));print('A17_x_B18',r['veredito'],r['colunas_excluidas'])"

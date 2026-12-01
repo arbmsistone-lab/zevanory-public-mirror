@@ -26,7 +26,9 @@ T = lambda s: [l for l in s.splitlines() if l.startswith("T\t")]
 for v in ("17", "18"):
     A, B = carregar(txt(f"a{v}"), "A"), carregar(txt(f"b{v}"), "B")
     c = comparar(A, B)
-    check(c["equivalente"] and not c["resumo"], f"PG{v}: mesmos dados, ordem física e tsvector diferentes => equivalentes")
+    check(c["equivalente"] and not c["resumo"], f"PG{v}: mesmos dados, ordem física e tsvector diferentes => sem diferenças")
+    check(c["veredito"] == "EQUIVALENTE_EXCETO_COLUNAS_EXCLUIDAS" and c["colunas_excluidas"] == {"public.inbound": ["tv"]},
+          f"PG{v}: com coluna excluída (tsvector) NÃO declara equivalência integral: {c['veredito']} {c['colunas_excluidas']}")
     check(all(t["metodo"] in ("CHAVE", "MULTICONJUNTO") for t in c["tabelas"].values()), f"PG{v}: todas as tabelas comparáveis por nome de coluna")
     check(A["cab"]["server_version_num"] // 10000 == int(v), f"PG{v}: cabeçalho registra a versão {A['cab']['server_version_num']}")
     check(all(A["cab"].get(k) for k in ("snapshot", "tx_inicio", "coleta_fim", "pid")), f"PG{v}: coleta registra snapshot {A['cab']['snapshot']} e horários (NC-06)")
@@ -47,15 +49,15 @@ puro = hashlib.sha256(b'k:["ana@exemplo.invalid"]').hexdigest()
 check(puro not in {e[0] for e in inb["r"]}, "NC-01: pseudônimo não é SHA-256 simples do valor (tentativa de valores previsíveis falha sem a chave)")
 
 esperado = {
- ("public.inbound", "AUSENTE_EM_B", "EXPIRADO_ANTES_DA_COLETA_B"): 1,
- ("public.inbound", "AUSENTE_EM_B", "INDETERMINADO"): 1,
- ("public.inbound", "ADICIONAL_EM_B", "CRIADO_APOS_CORTE_A"): 1,
- ("public.inbound", "ADICIONAL_EM_B", "CRIADO_ANTES_DO_CORTE_A_E_AUSENTE_EM_A"): 1,
- ("public.inbound", "DIVERGENTE", "ATUALIZADO_APOS_CORTE_A"): 1,
- ("public.inbound", "DIVERGENTE", "INDETERMINADO"): 1,
- ("public.multi", "DIVERGENTE", "INDETERMINADO"): 1,
- ("public.nopk", "AUSENTE_EM_B", "INDETERMINADO"): 1,
- ("public.nopk", "ADICIONAL_EM_B", "INDETERMINADO"): 1,
+ ("public.inbound", "AUSENTE_EM_B", "INDICIO_EXPIRACAO_ANTES_DA_COLETA_B"): 1,
+ ("public.inbound", "AUSENTE_EM_B", "SEM_INDICIO"): 1,
+ ("public.inbound", "ADICIONAL_EM_B", "INDICIO_CRIACAO_APOS_CORTE_A"): 1,
+ ("public.inbound", "ADICIONAL_EM_B", "INDICIO_CRIACAO_ANTES_DO_CORTE_A"): 1,
+ ("public.inbound", "DIVERGENTE", "INDICIO_ATUALIZACAO_APOS_CORTE_A"): 1,
+ ("public.inbound", "DIVERGENTE", "SEM_INDICIO"): 1,
+ ("public.multi", "DIVERGENTE", "SEM_INDICIO"): 1,
+ ("public.nopk", "AUSENTE_EM_B", "SEM_INDICIO"): 1,
+ ("public.nopk", "ADICIONAL_EM_B", "SEM_INDICIO"): 1,
 }
 for v in ("17", "18"):
     c = comparar(carregar(txt(f"a{v}"), "A"), carregar(txt(f"m{v}"), "M"))
@@ -64,7 +66,8 @@ for v in ("17", "18"):
         for x in t.get("diferencas", []):
             obtido[(nome, x["tipo"], x["classe"])] = obtido.get((nome, x["tipo"], x["classe"]), 0) + 1
     check(obtido == esperado, f"PG{v}: cada contraprova detectada e classificada pela evidência do ciclo de vida, sem falso positivo {sorted(obtido.items())}")
-    check(not c["equivalente"] and c["indeterminados"] == 6, f"PG{v}: indeterminados ({c['indeterminados']}) impedem o GO; nada vira 'perda' ou 'legítimo' sem evidência")
+    check(c["veredito"] == "DIFERENCAS_PENDENTES_DE_ANALISE" and c["diferencas_pendentes_de_analise"] == 9 and c["sem_indicio"] == 5,
+          f"PG{v}: todas as 9 diferenças pendentes de análise (indícios temporais não provam legitimidade), 5 sem indício")
     check(c["tabelas"]["public.vazia"]["igual"], f"PG{v}: tabela vazia comparada")
 
 # NC-03/NC-04: evidências adulteradas precisam ser REJEITADAS.
@@ -103,5 +106,38 @@ A2, B2 = carregar(base, "A"), carregar(b2, "B")
 B2["tabs"]["public.inbound"]["r"][0][1] = "3" * 64
 rejeita(lambda: comparar(A2, B2), "assinaturas iguais com diferenças", "assinatura igual com diferença individual")
 
-print("S3_LINHAS_V2_CERT=" + ("PASS" if ok else "FAIL"))
+
+# Ajustes finais da contra-auditoria v2.
+# (1) Reconhecimento: IPAD e OPAD permitem recuperar K (K = IPAD[:32] XOR 0x36). O procedimento trata IPAD/OPAD como a própria chave.
+k_rec = bytes(b ^ 0x36 for b in bytes.fromhex(segredo_ki)[:32])
+check(bytes(b ^ 0x5C for b in k_rec + b"\0" * 32).hex() == segredo_ko, "reconhecido: K é recuperável do IPAD (e do OPAD); IPAD/OPAD = material de chave")
+# (2) Identidade das colunas excluídas e dos demais metadados.
+for campo, valor in (("excl", []), ("excl", ["tv", "outra"]), ("ts", ["created_at"]), ("cols", ["email"]), ("pk", ["state"])):
+    A3, B3 = carregar(base, "A"), carregar(b2, "B")
+    B3["tabs"]["public.inbound"][campo] = valor
+    c3 = comparar(A3, B3)
+    check(c3["tabelas"]["public.inbound"]["metodo"] == "NAO_COMPARAVEL" and c3["veredito"] == "DIFERENCAS_PENDENTES_DE_ANALISE",
+          f"metadado {campo} diferente ({valor}) => NAO_COMPARAVEL, sem equivalência")
+rejeita(lambda: carregar(troca_tabela(base, "public.inbound", lambda d: d.__setitem__("excl", ["tv", "email"])), "X"), "comparada e excluída", "coluna comparada e excluída ao mesmo tempo")
+rejeita(lambda: carregar(troca_tabela(base, "public.inbound", lambda d: d.pop("excl")), "X"), "metadado excl", "metadado de colunas excluídas ausente")
+# (3) Cabeçalho sem comprovação: rejeitar.
+def cab_mut(f):
+    linhas = base.splitlines(); h = json.loads(linhas[0].split("\t", 2)[2]); f(h)
+    linhas[0] = "H\t\t" + json.dumps(h, ensure_ascii=False); return "\n".join(linhas)
+for nome_c, f, motivo in (
+    ("sem limites", lambda h: h.pop("limites"), "limites"),
+    ("statement_timeout diferente", lambda h: h["limites"].__setitem__("statement_timeout", "0"), "limites"),
+    ("sem transação", lambda h: h.pop("tx"), "READ ONLY"),
+    ("read_only off", lambda h: h["tx"].__setitem__("read_only", "off"), "READ ONLY"),
+    ("read committed", lambda h: h["tx"].__setitem__("isolamento", "read committed"), "READ ONLY"),
+    ("sem banco", lambda h: h.pop("banco"), "banco"),
+    ("sem versão", lambda h: h.pop("server_version_num"), "versão do servidor"),
+    ("sem pid", lambda h: h.pop("pid"), "pid"),
+    ("snapshot inválido", lambda h: h.__setitem__("snapshot", "x"), "snapshot"),
+    ("sem horários", lambda h: h.pop("tx_inicio"), "horários"),
+    ("fim antes do início", lambda h: h.__setitem__("coleta_fim", "2000-01-01T00:00:00+00:00"), "horários")):
+    rejeita(lambda: carregar(cab_mut(f), "X"), motivo, f"cabeçalho {nome_c}")
+rejeita(lambda: comparar(carregar(base, "A"), carregar(base, "B")), "mesma coleta", "a mesma coleta como A e B")
+
+print("S3_LINHAS_V2_1_CERT=" + ("PASS" if ok else "FAIL"))
 sys.exit(0 if ok else 1)
