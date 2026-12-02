@@ -15,7 +15,7 @@ for k in sys.argv[1].split("."): d=d[k]
 print(json.dumps(d) if not isinstance(d,str) else d)' "$1"; }
 
 echo "VERSOES db2=$(q "$PB" postgres -c 'show server_version_num') prod02=$(q "$PP" postgres -c 'show server_version_num')"
-for f in S4-leitura-db2.sql S4-aplicar-funcao.sql S4-reverter-funcao.sql S4-aplicar-ensaio.sql S4-aplicar-efetivar.sql S4-reverter-efetivar.sql s4-recompor.mjs s4-estagio.mjs coletor-s4.js; do
+for f in S4-leitura-db2.sql S4-prova-referencia-prod02.sql S4-aplicar-funcao.sql S4-reverter-funcao.sql S4-aplicar-ensaio.sql S4-aplicar-efetivar.sql S4-reverter-efetivar.sql s4-recompor.mjs s4-estagio.mjs coletor-s4.js; do
   echo "SHA256 $f $(sha256sum "$f" | cut -c1-64)"; done
 # 0) roteiros montados = versionados; nenhum roteiro do console tem string de escape (o editor do Neon trava).
 cp S4-aplicar-ensaio.sql "$O/e0"; cp S4-aplicar-efetivar.sql "$O/e1"; cp S4-reverter-efetivar.sql "$O/e2"; ./montar.sh
@@ -67,6 +67,12 @@ for k in leitura:S4-leitura-db2.sql recompor:s4-recompor.mjs estagio:s4-estagio.
   grep -q "${k%%:*}: \"$(sha256sum "${k#*:}" | cut -c1-64)\"" coletor-s4.js || falha "coletor-s4.js com hash desatualizado de ${k#*:}"; done
 node teste-coletor-s4.mjs "$O/partes.tsv" "$LOTE"
 
+# 4c) prova da referência B do dia do backup (somente leitura): antes de aplicar, 0 chaves do dia 24 alteradas depois
+# da restauração; contraprova: depois de aplicar, as chaves somadas aparecem como alteradas.
+q "$PP" p -f S4-prova-referencia-prod02.sql > "$O/prova-ref.out"
+grep -q $'^S\t1\t3\t0\t2\t0\ton$' "$O/prova-ref.out" || { cat "$O/prova-ref.out"; falha "prova da referência B"; }
+grep -c $'^B\t.*\tt$' "$O/prova-ref.out" | grep -qx 3 || falha "prova da referência B (linhas)"
+ok "referência B: as 3 chaves do dia 24 têm o xmin da restauração (nunca alteradas); 2 visitantes idem"
 # 5) ENSAIO: aplica tudo e desfaz
 q "$PP" p -f S4-aplicar-ensaio.sql | rel > "$O/r-ensaio.json"
 [ "$(campo resultado < "$O/r-ensaio.json")" = APLICADO ] || falha "ensaio"
@@ -103,13 +109,48 @@ q "$PP" p -f S4-aplicar-efetivar.sql | rel > "$O/r-repetir.json"
 [ "$(campo resultado < "$O/r-repetir.json")" = JA_APLICADO_NOOP ] && [ "$(vivo p)" = "$POS" ] || falha "reexecução"
 ok "reexecução: JA_APLICADO_NOOP e estado idêntico"
 
-# 8) reversão exata das tabelas vivas; preservados mantidos; reaplicação recusada
-q "$PP" p -f S4-reverter-efetivar.sql | rel > "$O/r-reverter.json"
-[ "$(campo resultado < "$O/r-reverter.json")" = REVERTIDO ] && [ "$(vivo p)" = "$PRE" ] || falha "reversão"
+# 7b) lotes DIFERENTES com registros já reconciliados (nova leitura do db-2 = novo snapshot = novo lote)
+nova_leitura() { q "$PB" b -c "select txid_current()" > /dev/null; q "$PB" b -f S4-leitura-db2.sql | grep -E $'^(G|H|T|P)\t' > "$O/$1.tsv"
+  node s4-estagio.mjs "$O/$1.tsv" > "$O/$1.sql" 2> "$O/$1.json"; q "$PP" p -f "$O/$1.sql" | grep -q $'^E\tESTAGIO_OK$' || falha "estágio $1"; }
+nova_leitura lote2
+[ "$(campo lote < "$O/lote2.json")" != "$LOTE" ] || falha "lote 2 deveria ser diferente"
+q "$PP" p -f S4-aplicar-efetivar.sql | rel > "$O/r-lote2.json"
+python3 - "$O/r-lote2.json" <<'PY'
+import json,sys; r=json.load(open(sys.argv[1]))
+assert r["resultado"]=="APLICADO", r
+assert r["agent_runs"]=={"inseridas":0,"ja_identicas":3}, r["agent_runs"]
+assert r["owner_chat_messages"]["preservadas_isoladas"]==0 and r["owner_chat_messages"]["preservadas_ja_presentes"]==2, r["owner_chat_messages"]
+assert r["zpc_records"]["acao"]=="JA_PRESENTE_CONFERIDO", r["zpc_records"]
+assert r["funnel_visitors"]=={"inseridos":0,"ja_presentes":8}, r["funnel_visitors"]
+fd=r["funnel_daily"]; assert (fd["somados"],fd["criados"],fd["soma_deltas"],fd["lotes_aplicados_antes"])==(0,0,0,1), fd
+print("PASS lote diferente com tudo já reconciliado: nenhuma inserção, nenhum delta (0 somados, 0 criados)")
+PY
+[ "$(vivo p)" = "$POS" ] || falha "lote 2 alterou tabela viva"
+q "$PP" p -f S4-prova-referencia-prod02.sql | grep -q $'^S\t1\t5\t5\t' || falha "contraprova da referência B"
+ok "contraprova: depois de aplicar, as 5 chaves do dia 24 (3 somadas e 2 criadas) aparecem como alteradas após a restauração"
+q "$PB" b -c "update zevanory_funnel_daily set n = n + 1 where day = '2026-11-25' and page = '/' and metric = 'views'" > /dev/null
+nova_leitura lote3
+q "$PP" p -f S4-aplicar-efetivar.sql | rel > "$O/r-lote3.json"
+python3 - "$O/r-lote3.json" <<'PY'
+import json,sys; r=json.load(open(sys.argv[1])); fd=r["funnel_daily"]
+assert (fd["somados"],fd["criados"],fd["soma_deltas"],fd["lotes_aplicados_antes"])==(1,0,1,2), fd
+print("PASS lote diferente com 1 evento novo no db-2: só +1 (o já somado pelos lotes anteriores é descontado)")
+PY
+[ "$(q "$PP" p -c "select n from zevanory_funnel_daily where day='2026-11-25' and page='/' and metric='views'")" = 10 ] || falha "views 25 deveria ser 10"
+ref=$(python3 -c 'import json,sys;r=json.load(open(sys.argv[1]));print(json.dumps(r["funnel_daily"]["referencia_dia_backup"]["linhas"],sort_keys=True))' "$O/r-aplicar.json")
+[ "$ref" = '[["/", "src:direto", 3, 6, 3], ["/", "views", 3, 6, 3], ["/", "visitors", 2, 4, 2], ["/kit", "views", 0, 2, 2], ["/kit", "visitors", 0, 1, 1]]' ] || falha "referência do dia do backup: $ref"
+ok "referência do dia do backup publicada no relatório (B do prod-02, n do db-2, delta por chave)"
+q "$PB" b -c "update zevanory_funnel_daily set n = n - 1 where day = '2026-11-25' and page = '/' and metric = 'views'" > /dev/null
+
+# 8) reversão exata, do último lote para o primeiro; preservados mantidos; reaplicação do lote revertido recusada
+for k in 3 2 1; do q "$PP" p -f S4-reverter-efetivar.sql | rel > "$O/r-rev$k.json"
+  [ "$(campo resultado < "$O/r-rev$k.json")" = REVERTIDO ] || falha "reversão $k"; [ "$k" = 3 ] && { [ "$(vivo p)" = "$POS" ] || falha "reversão do lote 3"; }; done
+[ "$(vivo p)" = "$PRE" ] || falha "reversão total"
 [ "$(q "$PP" p -c "select count(*) from zevanory_restore_preservado.zpc_records")" = 2517 ] || falha "reversão apagou preservado"
-if q "$PP" p -f S4-aplicar-efetivar.sql > "$O/x" 2> "$O/x.err"; then falha "reaplicação após reversão"; fi
+{ sed -n '/^CREATE FUNCTION/,/^\$fn\$;/p' S4-aplicar-funcao.sql; echo "SET TimeZone = 'UTC'; SELECT pg_temp.s4_aplicar('$LOTE');"; } > "$O/reaplicar.sql"
+if q "$PP" p -f "$O/reaplicar.sql" > "$O/x" 2> "$O/x.err"; then falha "reaplicação após reversão"; fi
 grep -q ERRO_LOTE_REVERTIDO "$O/x.err" || falha "motivo da recusa"
-ok "reversão: tabelas vivas voltam ao SHA de antes; preservados mantidos; reaplicação recusada"
+ok "reversão: lote 3, 2 e 1 desfeitos em ordem; tabelas vivas voltam ao SHA de antes; preservados mantidos; lote revertido não reaplica"
 
 # 9) mutações no prod-02: cada uma falha com o código certo e não deixa nada gravado
 python3 - <<'PY' > "$O/mut.list"

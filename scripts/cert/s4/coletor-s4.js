@@ -7,8 +7,8 @@ const S4_SHA = {
   leitura: "b06d678f19bc05eb280cba74ad3a855bb94189f23b233245b76958ecf70f1b78",
   recompor: "32a608361cf3b6fd7d99fa57597cb6eaeb08137998fd8e76e41a0d0fada71fd8",
   estagio: "ecefa25424b0e2608998a30296e587ad4e41b57f0a32f8ad3de8ffad144530fa",
-  ensaio: "c245f92af1be573a9d1abf52916806cdb47ed0b25ea1814028eb6c8a39c13735",
-  efetivar: "3f6be07585b587db1aa5a1efce76240f0ec3f485ed6ba2bce8dc2ec3f0d38a64",
+  ensaio: "82dcc1ea6afbf6a73987a88b6b2a7086d7958865215e3f0a0f5b86a30a3f85c3",
+  efetivar: "2405a5ddaeecd31fb36bc285964ffa0884563e550ab2109e9d6a4d115898ca2d",
 };
 window.__S4 = (() => {
   const enc = new TextEncoder(), dec = new TextDecoder();

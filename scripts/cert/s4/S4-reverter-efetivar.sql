@@ -1,7 +1,9 @@
--- S4 v1 REVERTER no prod-02 (só com autorização específica): desfaz o lote aplicado e COMMIT.
+-- S4 v1.1 REVERTER no prod-02 (só com autorização específica): desfaz o ÚLTIMO lote aplicado e COMMIT.
 SET statement_timeout = '60s'; SET lock_timeout = '2s'; SET idle_in_transaction_session_timeout = '60s';
 SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET extra_float_digits = 1; SET standard_conforming_strings = on;
 BEGIN;
+CREATE TABLE IF NOT EXISTS zevanory_restore_preservado.s4_lote (lote text PRIMARY KEY, estado text NOT NULL, aplicado_em timestamptz NOT NULL, revertido_em timestamptz, relatorio jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS zevanory_restore_preservado.s4_razao (lote text NOT NULL, tabela text NOT NULL, chave text NOT NULL, acao text NOT NULL, antes jsonb, depois jsonb, delta bigint, PRIMARY KEY (lote, tabela, chave));
 -- S4 v1: reversão do lote aplicado (pg_temp). Só roda com autorização própria. Usa a razão (s4_razao) gravada pela
 -- aplicação e desfaz SOMENTE o que o lote fez nas tabelas vivas, conferindo que nada mudou depois:
 --   agent_runs e funnel_visitors: apaga as linhas que o lote inseriu (cada uma precisa estar igual ao que foi inserido);
@@ -45,5 +47,5 @@ BEGIN
     'funnel_daily_subtraidos', v_fd, 'funnel_daily_criados_removidos', v_fd_rm, 'preservados', 'mantidos');
 END
 $fn$;
-SELECT 'R' AS rec, pg_temp.s4_reverter((SELECT lote FROM zevanory_restore_preservado.s4_lote WHERE estado = 'APLICADO'))::text AS relatorio;
+SELECT 'R' AS rec, pg_temp.s4_reverter((SELECT lote FROM zevanory_restore_preservado.s4_lote WHERE estado = 'APLICADO' ORDER BY aplicado_em DESC LIMIT 1))::text AS relatorio;
 COMMIT;

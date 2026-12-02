@@ -1,4 +1,4 @@
--- S4 v1: função de aplicação no prod-02 (pg_temp: existe só nesta sessão e some no fim da transação de quem a cria).
+-- S4 v1.1: função de aplicação no prod-02 (pg_temp: existe só nesta sessão e some no fim da transação de quem a cria).
 -- Entrada: o lote do estágio zevanory_restore_preservado.s4_estagio (as linhas H/T/P recebidas do db-2, sem mudança).
 -- Faz, numa única transação e com falha fechada (qualquer ERRO_ aborta TUDO, nada fica gravado):
 --   1) refaz no banco a recomposição e confere SHA-256 do lote, de cada tabela (r_sha, r_chars, r_bytes) e contagens;
@@ -14,6 +14,7 @@
 --      (o mesmo visitante nos dois bancos conta uma vez). Prova pós-aplicação: dia do backup termina igual ao db-2;
 --      a diferença 'visitors' − nº de visitantes por (dia, página) é a mesma antes e depois (nenhum indicador dobrado);
 --   6) razão (s4_razao) com antes/depois/delta por chave e lote (s4_lote): reexecução do mesmo lote = no-op provado;
+--      lote DIFERENTE (nova leitura) com registros já reconciliados: só entra o que ainda falta (v1.1, provado no CI);
 --   7) estados e contadores do prod-02 (owner_chat_seq, vigia_state) conferidos intactos por SHA-256 antes e depois.
 CREATE FUNCTION pg_temp.s4_aplicar(p_lote text) RETURNS jsonb LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -28,7 +29,7 @@ DECLARE
   v_estado_antes text; v_estado_depois text; v_k text; v_p bigint; v_delta bigint; v_ins bigint;
   v_ar_ins int := 0; v_ar_ident int := 0; v_oc_eq int := 0; v_oc_estado int := 0; v_oc_pres int := 0; v_oc_pres_ja int := 0;
   v_oc_seq_col int := 0; v_oc_dk_col int := 0; v_fv_ins int := 0; v_fv_ja int := 0; v_fd_som int := 0; v_fd_cri int := 0; v_fd_zero int := 0;
-  v_fd_soma bigint := 0; v_vis_dedup bigint := 0; v_zpc text; v_seq_ok boolean;
+  v_fd_soma bigint := 0; v_vis_dedup bigint := 0; v_zpc text; v_seq_ok boolean; v_prev bigint; v_ref jsonb := '[]'::jsonb; v_lotes_ant int;
 BEGIN
   IF current_setting('TimeZone') <> 'UTC' THEN RAISE EXCEPTION 'ERRO_TIMEZONE'; END IF;
   -- 0) idempotência: lote já aplicado = no-op provado (nenhuma escrita); revertido = recusa.
@@ -181,8 +182,16 @@ BEGIN
       v_vis_dedup := v_vis_dedup + CASE WHEN v_t.day = c_dia_backup THEN 0 ELSE v_t.n - v_ins END;
     ELSIF v_t.day = c_dia_backup THEN v_delta := v_t.n - coalesce(v_p, 0);
     ELSE
-      IF v_t.day < c_dia_corte AND v_p IS NOT NULL THEN RAISE EXCEPTION 'ERRO_PROD02_COM_DIA_INTERMEDIARIO:%', v_k; END IF;
-      v_delta := v_t.n;
+      -- Lotes diferentes (nova leitura do db-2) com registros já reconciliados: o que lotes anteriores APLICADOS já
+      -- somaram nesta chave é descontado (B = 0 no backup; delta = n(db-2) − já somado). Lote revertido não conta.
+      SELECT coalesce(sum(r.delta), 0) INTO v_prev FROM zevanory_restore_preservado.s4_razao r
+        JOIN zevanory_restore_preservado.s4_lote l ON l.lote = r.lote AND l.estado = 'APLICADO'
+       WHERE r.tabela = 'public.zevanory_funnel_daily' AND r.chave = v_k AND r.lote <> p_lote;
+      IF v_t.day < c_dia_corte AND coalesce(v_p, 0) <> v_prev THEN RAISE EXCEPTION 'ERRO_PROD02_COM_DIA_INTERMEDIARIO:%', v_k; END IF;
+      v_delta := v_t.n - v_prev;
+    END IF;
+    IF v_t.day = c_dia_backup THEN
+      v_ref := v_ref || jsonb_build_array(jsonb_build_array(v_t.page, v_t.metric, coalesce(v_p, 0), v_t.n, v_delta));
     END IF;
     IF v_delta < 0 THEN RAISE EXCEPTION 'ERRO_DELTA_NEGATIVO:%', v_k; END IF;
     IF v_delta = 0 THEN v_fd_zero := v_fd_zero + 1; CONTINUE; END IF;
@@ -216,7 +225,9 @@ BEGIN
     'zpc_records', jsonb_build_object('acao', v_zpc, 'n', v_cnt, 'linhas_sha_confere', true),
     'funnel_visitors', jsonb_build_object('inseridos', v_fv_ins, 'ja_presentes', v_fv_ja),
     'funnel_daily', jsonb_build_object('somados', v_fd_som, 'criados', v_fd_cri, 'delta_zero', v_fd_zero, 'soma_deltas', v_fd_soma,
-      'visitantes_deduplicados', v_vis_dedup, 'prova_dia_backup', 'OK', 'prova_visitantes_sem_duplicacao', 'OK'),
+      'visitantes_deduplicados', v_vis_dedup, 'prova_dia_backup', 'OK', 'prova_visitantes_sem_duplicacao', 'OK',
+      'lotes_aplicados_antes', (SELECT count(*) FROM zevanory_restore_preservado.s4_lote WHERE estado = 'APLICADO'),
+      'referencia_dia_backup', jsonb_build_object('colunas', jsonb_build_array('page', 'metric', 'B_prod02', 'n_db2', 'delta'), 'linhas', v_ref)),
     'estados_contadores', jsonb_build_object('sha_antes', v_estado_antes, 'sha_depois', v_estado_depois, 'intactos', true));
   INSERT INTO zevanory_restore_preservado.s4_lote VALUES (p_lote, 'APLICADO', clock_timestamp(), NULL, v_rel);
   RETURN v_rel;

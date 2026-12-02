@@ -129,3 +129,70 @@ O worker grava `day` em **UTC** (`worker/funnel.mjs`). O backup foi às 05:53Z d
 **Regra adicional do roteiro:** depois de cada execução com dados reais, esvaziar o editor (Ctrl+A, Delete) antes de colar a próxima. O `last_query` do console guarda localmente o texto do editor; esvaziar o limpa (provado). A guarda de rede é ligada antes de colar o primeiro SQL, e a aba é recarregada ao final.
 
 **Conclusão:** com a guarda, os dados transferidos não vão para o histórico SQL, a telemetria ou a IA. Só passam pelo WebSocket do próprio banco. O console aceita a função de aplicação e uma execução de 1 MB. A sondagem parou em 1 MB, o máximo de uma execução do estágio, sem insistir com tamanhos maiores.
+
+## 9. Adendo v1.1 e leitura real do db-2 (02/12, 00:16Z, autorizada às 21:09 BRT)
+
+### 9.1 Leitura real do db-2 (somente leitura, pacote v1)
+
+**Antes de executar:**
+- O manifesto foi conferido inteiro na aba: o coletor `7c2c8ddc…` e os 5 arquivos (leitura `b06d678f…`, recompor `32a60836…`, estágio `ecefa254…`, ensaio `c245f92a…`, efetivar `3f6be075…`) bateram com o `s4-v1.zip`.
+- A guarda de rede foi ligada antes de colar qualquer SQL.
+- Verificação de concorrência, somente leitura: 0 transações paradas, 0 bloqueios em espera e 0 bloqueios fortes nas 5 tabelas.
+- O texto do editor conferia com o SHA-256 `b06d678f…`.
+
+**Execução:** projeto `delicate-band-07722808` (db-2), PG 18.7, às 00:16:43Z.
+- Os 95 comandos rodaram até o COMMIT.
+- Transação READ ONLY / REPEATABLE READ, snapshot `1191937:1191937:`.
+- 61 linhas de cursor e 55 partes.
+- A recomposição no navegador conferiu tudo: sequência, truncamento e SHA-256 de cada tabela.
+
+| Tabela | Linhas lidas | Total no db-2 | `linhas_sha` | `r_sha` |
+|---|---|---|---|---|
+| `agent_runs` (desde 24/11 00:00Z) | 42 | 6.661 | `5f15c7d3…` | `4992a0fb…` |
+| `owner_chat_messages` (todas) | 206 | 206 | `512fe010…` | `7a60dcfd…` |
+| `funnel_daily` (dia ≥ 24/11) | 66 | 3.403 | `b1df50a2…` | `a259755f…` |
+| `funnel_visitors` (dia ≥ 24/11) | 36 | 9.874 | `cca7dd84…` | `bc5ffc7e…` |
+| `zevanory_restore_preservado.zpc_records` | **2.517** | 2.517 | `842658b9…` | `bfae62ed…` |
+
+**Exposição:**
+- Fora do WebSocket do banco, a guarda bloqueou 103 envios (1,34 MB) e deixou passar 4 pequenos.
+- O histórico no servidor, lido depois pela API, não tem o SQL da leitura.
+- Depois de esvaziar o editor e recarregar a aba, a grade sumiu e o `last_query` ficou sem dados.
+
+**Onde ficaram os dados lidos:** só no IndexedDB `s4-lote` da aba, **cifrados** (AES-256-GCM). A chave efêmera fica em `sessionStorage['s4:k']` da mesma aba.
+
+### 9.2 v1.1: idempotência entre lotes diferentes
+
+- **Por que mudou:** uma nova leitura do db-2 gera um novo snapshot e, portanto, um novo lote. Na v1, uma chave do funil do dia do corte (B = 0) seria somada de novo.
+- **Regra v1.1:** nos dias depois do backup, `delta = n(db-2) − Σ delta já aplicado nessa chave por lotes APLICADOS`. Um lote revertido não conta.
+- **Escolha do lote:** o roteiro aplica o único lote estagiado e ainda não registrado. Mais de um lote nessa situação é erro. Sem lote novo, repete o último aplicado e dá `JA_APLICADO_NOOP`.
+- **A leitura não muda:** `S4-leitura-db2.sql`, `s4-recompor.mjs` e `s4-estagio.mjs` são os mesmos da v1. O lote real já lido continua válido.
+
+**Provas no CI:**
+- Lote 2, nova leitura sem mudança: 0 inserções, 0 deltas e tabelas vivas idênticas.
+- Lote 3, com 1 evento novo no db-2: entra só +1.
+- A reversão desfaz os lotes 3, 2 e 1 em ordem e volta ao SHA de antes.
+- O lote revertido não pode ser reaplicado (`ERRO_LOTE_REVERTIDO`).
+
+### 9.3 Valores de referência B do dia do backup
+
+- **Durante a aplicação:** o relatório publica, para cada chave do dia 24/11, a página, a métrica, B (valor no prod-02), n (valor no db-2) e o delta.
+- **Antes de aplicar:** `S4-prova-referencia-prod02.sql`, somente leitura, prova que B é o valor do backup.
+  - Cada chave do dia 24 com o **mesmo xmin** das linhas restauradas dos dias anteriores nunca foi alterada depois da restauração.
+  - Resultado esperado: `alteradas_apos_restauracao = 0`.
+  - CI: 3 de 3 chaves intactas antes. Contraprova: depois de aplicar, as 5 chaves aparecem como alteradas.
+
+### 9.4 Proteção na troca de conta e limpeza depois de falha
+
+- **Durante a troca de conta** (ARBM → ZEVANORY, feita pelo proprietário na **mesma aba**):
+  - os dados ficam só cifrados no IndexedDB;
+  - a chave fica só no `sessionStorage` daquela aba e some se a aba for fechada; sem ela, o cifrado é inútil.
+- **Depois da troca, nesta ordem:**
+  1. recolocar o coletor (v1.1, hashes conferidos);
+  2. `guardarRede()` **antes** de colar qualquer SQL;
+  3. `estagio()`.
+- **Em qualquer falha ou interrupção:**
+  - `__S4.apagar()` remove a chave e o IndexedDB;
+  - sem o coletor carregado: `indexedDB.deleteDatabase('s4-lote'); sessionStorage.removeItem('s4:k')`;
+  - depois, recarregar a aba e conferir que o armazenamento está vazio.
+- **Nenhuma nova tentativa automática.**
