@@ -1,6 +1,6 @@
 {
   "schema": "zevanory.b0.register.v1",
-  "generated_at": "2026-12-02T23:23:41.957Z",
+  "generated_at": "2026-12-04T02:33:14.109Z",
   "note": "primeira_janela_de_avaliacao_min é a data mais cedo em que 14 dias completos podem existir; é janela de avaliação, nunca data de certificação.",
   "rules": {
     "b0_days": 14,
@@ -78,32 +78,33 @@
       "state": "MEDICAO_ATIVA",
       "reasons": [
         "fontes ausentes: search_console",
-        "metas não aprovadas pelo proprietário: P03-http, P03-wcag, P03-impressoes"
+        "metas não aprovadas pelo proprietário: P03-http, P03-wcag, P03-impressoes",
+        "dias completos consecutivos 1/14"
       ],
       "start_date_utc": "2026-10-25",
-      "consecutive_complete_days": 38,
-      "primeira_janela_de_avaliacao_min": "2026-11-07",
+      "consecutive_complete_days": 1,
+      "primeira_janela_de_avaliacao_min": "2026-12-16",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
-          "complete_days": 38,
-          "consecutive": 38,
-          "streak_start": "2026-10-25",
-          "last_day": "2026-12-01"
+          "days_recorded": 39,
+          "complete_days": 39,
+          "consecutive": 1,
+          "streak_start": "2026-12-03",
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -149,28 +150,28 @@
       ],
       "start_date_utc": "2026-10-25",
       "consecutive_complete_days": 0,
-      "primeira_janela_de_avaliacao_min": "2026-12-15",
+      "primeira_janela_de_avaliacao_min": "2026-12-17",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
+          "days_recorded": 39,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -223,28 +224,28 @@
       ],
       "start_date_utc": "2026-10-25",
       "consecutive_complete_days": 0,
-      "primeira_janela_de_avaliacao_min": "2026-12-15",
+      "primeira_janela_de_avaliacao_min": "2026-12-17",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
+          "days_recorded": 39,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -317,28 +318,28 @@
       ],
       "start_date_utc": "2026-10-25",
       "consecutive_complete_days": 0,
-      "primeira_janela_de_avaliacao_min": "2026-12-15",
+      "primeira_janela_de_avaliacao_min": "2026-12-17",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
+          "days_recorded": 39,
           "complete_days": 1,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -403,32 +404,33 @@
       "state": "MEDICAO_ATIVA",
       "reasons": [
         "fontes ausentes: independent_secondary_trigger",
-        "metas não aprovadas pelo proprietário: P18-disponibilidade, P18-alerta"
+        "metas não aprovadas pelo proprietário: P18-disponibilidade, P18-alerta",
+        "dias completos consecutivos 1/14"
       ],
       "start_date_utc": "2026-10-25",
-      "consecutive_complete_days": 18,
-      "primeira_janela_de_avaliacao_min": "2026-11-27",
+      "consecutive_complete_days": 1,
+      "primeira_janela_de_avaliacao_min": "2026-12-16",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
-          "complete_days": 25,
-          "consecutive": 18,
-          "streak_start": "2026-11-14",
-          "last_day": "2026-12-01"
+          "days_recorded": 39,
+          "complete_days": 26,
+          "consecutive": 1,
+          "streak_start": "2026-12-03",
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -626,28 +628,28 @@
       ],
       "start_date_utc": "2026-10-25",
       "consecutive_complete_days": 0,
-      "primeira_janela_de_avaliacao_min": "2026-12-15",
+      "primeira_janela_de_avaliacao_min": "2026-12-17",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
+          "days_recorded": 39,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -734,32 +736,32 @@
       "reasons": [
         "fontes ausentes: kv_copy_full_restore, provider_reconciliation, event_journal_d1",
         "metas não aprovadas pelo proprietário: P20-idade, P20-ensaio-mensal, P20-rpo-rto",
-        "dias completos consecutivos 0/14"
+        "dias completos consecutivos 1/14"
       ],
       "start_date_utc": "2026-10-25",
-      "consecutive_complete_days": 0,
-      "primeira_janela_de_avaliacao_min": "2026-12-15",
+      "consecutive_complete_days": 1,
+      "primeira_janela_de_avaliacao_min": "2026-12-16",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
-          "days_recorded": 38,
-          "complete_days": 12,
-          "consecutive": 0,
-          "streak_start": null,
-          "last_day": "2026-12-01"
+          "days_recorded": 39,
+          "complete_days": 13,
+          "consecutive": 1,
+          "streak_start": "2026-12-03",
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         }
       }
     },
@@ -810,32 +812,33 @@
       ],
       "state": "MEDICAO_ATIVA",
       "reasons": [
-        "metas não aprovadas pelo proprietário: P22-ttl, P22-fail-safe"
+        "metas não aprovadas pelo proprietário: P22-ttl, P22-fail-safe",
+        "dias completos consecutivos 1/14"
       ],
       "start_date_utc": "2026-10-25",
-      "consecutive_complete_days": 18,
-      "primeira_janela_de_avaliacao_min": "2026-11-27",
+      "consecutive_complete_days": 1,
+      "primeira_janela_de_avaliacao_min": "2026-12-16",
       "evidence_by_label": {
         "SINTETICA": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "ENSAIO_EM_PRODUCAO": {
           "days_recorded": 0,
           "complete_days": 0,
           "consecutive": 0,
           "streak_start": null,
-          "last_day": "2026-12-01"
+          "last_day": "2026-12-03"
         },
         "OPERACIONAL": {
-          "days_recorded": 38,
-          "complete_days": 25,
-          "consecutive": 18,
-          "streak_start": "2026-11-14",
-          "last_day": "2026-12-01"
+          "days_recorded": 39,
+          "complete_days": 26,
+          "consecutive": 1,
+          "streak_start": "2026-12-03",
+          "last_day": "2026-12-03"
         }
       }
     }
