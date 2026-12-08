@@ -76,6 +76,31 @@ export async function storeReviewSummary(cache, products, now = Date.now()) {
   if (!cache) return;
   try { await cache.put(new Request(REVIEW_SUMMARY_CACHE_KEY), new Response(JSON.stringify({ v: 1, at: new Date(now).toISOString(), products }), { headers: { "content-type": "application/json", "cache-control": `max-age=${REVIEW_SUMMARY_TTL_S}` } })); } catch {}
 }
+// L1 Neon (OSFI-005, 08/12): o resumo PÚBLICO também fica numa cópia GLOBAL no KV, além do Cache API por colo.
+// Evidência: 84% dos despertares do Neon de 06–07/12 começaram 0–30 s depois de uma execução do monitor P18 (que abre as
+// páginas de produto a cada 5 min; cada página chama este resumo) e a cópia por colo vence em 1 h em cada colo do runner.
+// Contrato: o resumo só muda quando um cliente avalia; o POST /avaliar regrava a cópia do KV na hora. A cópia vale até
+// REVIEW_SUMMARY_KV_MAX_AGE_S (24 h) para limitar a deriva de qualquer mudança fora desse caminho; vencida, ausente,
+// malformada ou KV fora => lê o banco (comportamento anterior). A idade e a origem vão na resposta; nada aqui é prova
+// de saúde, decisão comercial, entrega ou pagamento (só o selo "★ média · N avaliações", com N >= 3).
+export const REVIEW_SUMMARY_KV_KEY = "reviews:summary:v1";
+export const REVIEW_SUMMARY_KV_MAX_AGE_S = 24 * 3600;
+export async function kvReviewSummary(kv, now = Date.now()) {
+  if (!kv || typeof kv.get !== "function") return null;
+  try {
+    const raw = await kv.get(REVIEW_SUMMARY_KV_KEY);
+    if (raw == null) return null;
+    const v = JSON.parse(String(raw));
+    const at = Date.parse(v?.at), age = now - at;
+    if (v?.v !== 1 || !Number.isFinite(at) || !v.products || typeof v.products !== "object" || Array.isArray(v.products) || !(age >= 0 && age < REVIEW_SUMMARY_KV_MAX_AGE_S * 1000)) return null;
+    for (const r of Object.values(v.products)) if (!r || !Number.isInteger(r.count) || r.count < MIN_PUBLIC || !(Number(r.average) >= 1 && Number(r.average) <= 5)) return null;
+    return { products: v.products, at: v.at };
+  } catch { return null; }
+}
+export async function storeKvReviewSummary(kv, products, now = Date.now()) {
+  if (!kv || typeof kv.put !== "function") return false;
+  try { await kv.put(REVIEW_SUMMARY_KV_KEY, JSON.stringify({ v: 1, at: new Date(now).toISOString(), products }), { expirationTtl: REVIEW_SUMMARY_KV_MAX_AGE_S + 3600 }); return true; } catch { return false; }
+}
 export async function handleReviews(request, env, { sqlFactory, cache = globalThis.caches?.default } = {}) {
   const url = new URL(request.url);
   if (url.pathname !== "/avaliar" && url.pathname !== "/api/reviews/summary") return null;
@@ -91,13 +116,21 @@ export async function handleReviews(request, env, { sqlFactory, cache = globalTh
       return json(200, { ok: true, minimum: MIN_PUBLIC, products: cached.products, summary_checked_at: cached.at, summary_age_s: age, summary_cached: true, summary_note: "copia_ate_1h_por_regiao" }, { "cache-control": "public, max-age=600", "x-zevanory-cache": "hit" });
     }
   }
+  if (url.pathname === "/api/reviews/summary" && request.method === "GET") {
+    const stored = await kvReviewSummary(env.ZEVANORY_PRIVATE_ARTIFACTS);
+    if (stored) {
+      const age = Math.max(0, Math.round((Date.now() - Date.parse(stored.at)) / 1000));
+      await storeReviewSummary(cache, stored.products, Date.parse(stored.at));
+      return json(200, { ok: true, minimum: MIN_PUBLIC, products: stored.products, summary_checked_at: stored.at, summary_age_s: age, summary_cached: true, summary_note: "copia_kv_ate_24h_regravada_a_cada_avaliacao" }, { "cache-control": "public, max-age=300" });
+    }
+  }
   if (!sqlFactory || !env.DATABASE_URL) return json(503, { ok: false });
   const sql = sqlFactory(env.DATABASE_URL);
 
   if (url.pathname === "/api/reviews/summary") {
     if (request.method !== "GET") return json(405, { ok: false });
     const diag = createDiag("/api/reviews/summary", { rid: ridFrom(request) });
-    try { const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products); return json(200, { ok: true, minimum: MIN_PUBLIC, products, summary_checked_at: new Date().toISOString(), summary_age_s: 0, summary_cached: false }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
+    try { const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products); await storeKvReviewSummary(env.ZEVANORY_PRIVATE_ARTIFACTS, products); return json(200, { ok: true, minimum: MIN_PUBLIC, products, summary_checked_at: new Date().toISOString(), summary_age_s: 0, summary_cached: false }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
     catch { return json(200, { ok: true, minimum: MIN_PUBLIC, products: {} }, { "cache-control": "no-store", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
   }
 
@@ -121,6 +154,10 @@ export async function handleReviews(request, env, { sqlFactory, cache = globalTh
       on conflict (order_id) do update set rating = excluded.rating, comment = excluded.comment, publish_consent = excluded.publish_consent, updated_at = now()`,
     [orderId, String(order.offer_id || ""), rating, comment || null, consent]);
   try { await cache?.delete?.(new Request(REVIEW_SUMMARY_CACHE_KEY)); } catch {}
+  // L1: a avaliação nova regrava a cópia GLOBAL na hora (sem isso, outros colos veriam o resumo antigo por até 24 h).
+  // Falha ao regravar = apaga a cópia do KV (a próxima leitura vai ao banco); nunca deixa uma cópia antiga como atual.
+  try { const fresh = await reviewSummary(sql); if (!(await storeKvReviewSummary(env.ZEVANORY_PRIVATE_ARTIFACTS, fresh))) await env.ZEVANORY_PRIVATE_ARTIFACTS?.delete?.(REVIEW_SUMMARY_KV_KEY); }
+  catch { try { await env.ZEVANORY_PRIVATE_ARTIFACTS?.delete?.(REVIEW_SUMMARY_KV_KEY); } catch {} }
   try {
     await env.ZEVANORY_PRIVATE_ARTIFACTS?.put?.(`zpc-activity:v1:support:${Date.now()}:review-${orderId.slice(0, 8)}`, JSON.stringify({
       title: `Avaliação ${rating}/5 · ${String(order.offer_id || "")}${rating <= 3 ? " · ATENÇÃO" : ""}`,
