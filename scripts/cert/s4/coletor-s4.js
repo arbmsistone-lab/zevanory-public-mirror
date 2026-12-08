@@ -1,6 +1,9 @@
 // S4 v1: coletor para o editor SQL do console Neon (colado na própria aba, em etapas). Mesmo método do coletor S3 v2.3.2.
 // Dados lidos do db-2 ficam SÓ nesta aba: em memória e, para sobreviver à troca de conta Neon na MESMA aba, no IndexedDB
-// da aba CIFRADOS (AES-256-GCM) com chave efêmera no sessionStorage. Nada sai da aba a não ser para o próprio prod-02
+// do console CIFRADOS (AES-256-GCM). v1.2: a chave é uma CryptoKey NÃO EXPORTÁVEL guardada no mesmo IndexedDB (sobrevive ao
+// fechamento da aba e à troca de conta; nenhum script consegue ler os bytes da chave), com validade de 72 h: vencida, o
+// lote e a chave são apagados no próximo uso. Antes (v1.1) a chave ficava no sessionStorage e se perdia ao fechar a aba
+// (perda do lote de 02/12). Nada sai do navegador a não ser para o próprio prod-02
 // (estágio colado no editor). A guarda de rede bloqueia o envio de texto de SQL/dados para fora (IA de nome de consulta,
 // histórico, telemetria) e registra só tamanhos. Hashes dos arquivos, conferidos antes de qualquer uso:
 const S4_SHA = {
@@ -21,9 +24,11 @@ window.__S4 = (() => {
     return new Function(corpo + `; return {${nomes.join(",")}};`)();
   };
   const st = { txt: {}, f: null, linhas: null, rede: { bloqueados: 0, bytes_bloqueados: 0, enviados: 0, bytes_enviados: 0 } };
-  const IDB = "s4-lote", CH = "s4:k";
+  const IDB = "s4-lote", VALIDADE_MS = 72 * 3600 * 1000;
   const idb = () => new Promise((ok, no) => { const r = indexedDB.open(IDB, 1); r.onupgradeneeded = () => r.result.createObjectStore("l"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-  const chave = async () => crypto.subtle.importKey("raw", Uint8Array.from(sessionStorage.getItem(CH).match(/../g).map((x) => parseInt(x, 16))), "AES-GCM", false, ["encrypt", "decrypt"]);
+  const ler = async (k) => { const db = await idb(); try { return await new Promise((ok, no) => { const r = db.transaction("l").objectStore("l").get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); } finally { db.close(); } };
+  const gravar = async (k, v) => { const db = await idb(); try { await new Promise((ok, no) => { const t = db.transaction("l", "readwrite"); t.objectStore("l").put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); }); } finally { db.close(); } };
+  const apagarBanco = () => new Promise((ok) => { const r = indexedDB.deleteDatabase(IDB); r.onsuccess = r.onerror = r.onblocked = () => ok(); });
   const MARCAS = ["s4_estagio", "s4_aplicar", "s4_reverter", "s4_partes", "S4-leitura", "zpc_records"];
   const bloquear = (url, corpo) => {
     const s = typeof corpo === "string" ? corpo : "", n = s.length || (corpo && (corpo.byteLength || corpo.size)) || 0;
@@ -77,30 +82,28 @@ window.__S4 = (() => {
     async processar() {
       if (!st.linhas || !st.f) return { erro: "SEM_COLETA" };
       const b = await st.f.recomporS4(st.linhas); st.linhas = null;
-      if (!sessionStorage.getItem(CH)) sessionStorage.setItem(CH, hex(crypto.getRandomValues(new Uint8Array(32))));
+      await apagarBanco();
+      const k = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await chave(), enc.encode(JSON.stringify(b.linhas_partes)));
-      const db = await idb();
-      await new Promise((ok, no) => { const t = db.transaction("l", "readwrite"); t.objectStore("l").put({ iv, ct }, "lote"); t.oncomplete = ok; t.onerror = () => no(t.error); });
-      db.close();
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, enc.encode(JSON.stringify(b.linhas_partes)));
+      await gravar("lote", { iv, ct, k, criado: Date.now() });
       return st.f.resumoS4(b);
     },
     // 4) Já na conta do prod-02 (mesma aba): abre o lote e monta o SQL de estágio (fica só em memória, para colar no editor).
     async estagio() {
-      if (!sessionStorage.getItem(CH)) return { erro: "SEM_CHAVE" };
-      const db = await idb();
-      const v = await new Promise((ok, no) => { const r = db.transaction("l").objectStore("l").get("lote"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-      db.close();
+      const v = await ler("lote");
       if (!v) return { erro: "SEM_LOTE" };
-      const linhas = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: v.iv }, await chave(), v.ct)));
+      if (!(v.k instanceof CryptoKey) || v.k.extractable !== false) { await apagarBanco(); return { erro: "CHAVE_INVALIDA_APAGADO" }; }
+      if (!(Date.now() - v.criado < VALIDADE_MS)) { await apagarBanco(); return { erro: "LOTE_VENCIDO_APAGADO" }; }
+      const linhas = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: v.iv }, v.k, v.ct)));
       const e = await st.f.gerarEstagio(linhas); st.txt.estagio_execucoes = e.execucoes;
       return { lote: e.lote, linhas: e.linhas, execucoes: e.execucoes.length, bytes: e.execucoes.map((x) => enc.encode(x).length) };
     },
     // 5) Ao final (ou em qualquer interrupção): apaga lote, chave e textos. Depois, recarregar a aba limpa a grade.
     async apagar() {
-      st.linhas = null; st.txt = {}; st.f = null; sessionStorage.removeItem(CH);
-      await new Promise((ok) => { const r = indexedDB.deleteDatabase(IDB); r.onsuccess = r.onerror = r.onblocked = () => ok(); });
-      return { chave: sessionStorage.getItem(CH), idb: (await indexedDB.databases?.())?.map((d) => d.name) ?? "n/d" };
+      st.linhas = null; st.txt = {}; st.f = null;
+      await apagarBanco();
+      return { idb: (await indexedDB.databases?.())?.map((d) => d.name) ?? "n/d" };
     },
   };
 })();

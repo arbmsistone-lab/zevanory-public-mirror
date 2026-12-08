@@ -196,3 +196,21 @@ O worker grava `day` em **UTC** (`worker/funnel.mjs`). O backup foi às 05:53Z d
   - sem o coletor carregado: `indexedDB.deleteDatabase('s4-lote'); sessionStorage.removeItem('s4:k')`;
   - depois, recarregar a aba e conferir que o armazenamento está vazio.
 - **Nenhuma nova tentativa automática.**
+
+## 10. Adendo v1.2 (08/12/2026): o lote não depende mais da aba aberta
+
+**Causa da perda de 02/12:** na v1.1, a chave do lote cifrado ficava no `sessionStorage`. Quando a aba do console fechou, a chave sumiu e o lote ficou ilegível; o resto cifrado foi apagado pelo procedimento de falha.
+
+**v1.2 (`coletor-s4.js`):**
+- a chave é gerada como `CryptoKey` **não exportável** e guardada no mesmo IndexedDB do lote;
+- o lote sobrevive ao fechamento da aba, à recarga e à troca de conta no mesmo navegador;
+- nenhum script consegue ler os bytes da chave, e o lote nunca sai do navegador, a não ser como estágio colado no prod-02;
+- **validade de 72 h:** depois disso, o próximo uso apaga lote e chave e recusa (`LOTE_VENCIDO_APAGADO`);
+- `__S4.apagar()` continua apagando tudo.
+
+**Prova no CI (`teste-coletor-s4.mjs`):**
+- chave não exportável e nada gravado no `sessionStorage`;
+- **aba nova** (memória zerada, mesmo IndexedDB) gera o mesmo lote do CLI;
+- lote vencido apagado e recusado.
+
+**Limite declarado:** quem tem acesso ao perfil do navegador do proprietário por até 72 h pode usar o lote pelo próprio console, mas não extrair a chave. Esse risco é o mesmo da sessão Neon aberta nesse navegador.

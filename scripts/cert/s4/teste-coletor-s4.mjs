@@ -39,8 +39,20 @@ document.querySelectorAll = (sel) => sel === "button" ? [{ innerText: "1: SELECT
 globalThis.setTimeout = (f) => f();
 const c = await S4.coletar(); if (c.linhas !== linhas.length) falha("coletar " + JSON.stringify(c));
 const res = await S4.processar().catch((e) => ({ erro: String(e?.stack || e) })); if (res.erro || /janela [12]|v24c|registro 1 /.test(JSON.stringify(res))) falha("processar/resumo " + JSON.stringify(res).slice(0, 600));
-if (!ss.get("s4:k") || (await indexedDB.databases()).every((d) => d.name !== "s4-lote")) falha("lote cifrado ausente");
-const e = await S4.estagio(); if (e.lote !== loteEsperado) falha(`lote ${e.lote} != ${loteEsperado}`);
-console.log(`PASS coletor: grade -> recomposição -> lote cifrado no IndexedDB -> estágio com o mesmo lote do CLI (${e.lote.slice(0, 16)}…)`);
-const a = await S4.apagar(); if (a.chave !== null || a.idb.includes("s4-lote")) falha("apagar " + JSON.stringify(a));
+if (ss.size !== 0 || (await indexedDB.databases()).every((d) => d.name !== "s4-lote")) falha("lote cifrado ausente ou chave fora do IndexedDB");
+// v1.2: a chave guardada é CryptoKey NÃO exportável (nenhum script lê os bytes).
+const guardado = await new Promise((ok) => { const r = indexedDB.open("s4-lote", 1); r.onsuccess = () => { const q = r.result.transaction("l").objectStore("l").get("lote"); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; });
+if (!(guardado.k instanceof CryptoKey) || guardado.k.extractable !== false || await crypto.subtle.exportKey("raw", guardado.k).then(() => true, () => false)) falha("chave exportável");
+console.log("PASS coletor v1.2: chave no IndexedDB é CryptoKey não exportável; nada no sessionStorage");
+// v1.2: ABA NOVA (memória e sessionStorage zerados, mesmo IndexedDB): o lote continua legível e gera o mesmo estágio.
+ss.clear(); new Function(fs.readFileSync(new URL("./coletor-s4.js", import.meta.url), "utf8"))();
+const S4n = globalThis.__S4; if ((await S4n.preparar(b)).erro) falha("preparar na aba nova");
+const e = await S4n.estagio(); if (e.lote !== loteEsperado) falha(`lote ${e.lote} != ${loteEsperado}`);
+console.log(`PASS coletor: grade -> recomposição -> lote cifrado no IndexedDB -> aba nova -> estágio com o mesmo lote do CLI (${e.lote.slice(0, 16)}…)`);
+// v1.2: validade de 72 h. Vencido, o próximo uso apaga lote e chave e recusa.
+const agora = Date.now; Date.now = () => agora() + 72 * 3600 * 1000 + 1;
+const v = await S4n.estagio(); Date.now = agora;
+if (v.erro !== "LOTE_VENCIDO_APAGADO" || (await indexedDB.databases()).some((d) => d.name === "s4-lote")) falha("validade " + JSON.stringify(v));
+console.log("PASS coletor v1.2: lote vencido (> 72 h) é apagado e recusado");
+const a = await S4n.apagar(); if (a.idb.includes("s4-lote")) falha("apagar " + JSON.stringify(a));
 console.log("PASS coletor: apagar remove chave e lote");
