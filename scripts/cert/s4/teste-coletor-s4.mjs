@@ -48,8 +48,13 @@ const lerLote = () => new Promise((ok) => { const r = indexedDB.open("s4-lote", 
 const guardado = await lerLote();
 if (ss.size !== 0 || !(guardado.k instanceof CryptoKey) || guardado.k.extractable !== false || await crypto.subtle.exportKey("raw", guardado.k).then(() => true, () => false)) falha("chave exportável ou fora do IndexedDB");
 // Em repouso, a origem sozinha não decifra: a camada externa (chave do IndexedDB) devolve só o 2º cifrado.
-const camada = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: guardado.iv }, guardado.k, guardado.ct));
-if (/zevanory|public\.|agent_runs|"G"|\\t/.test(camada) || (() => { try { JSON.parse(camada); return true; } catch { return false; } })()) falha("a chave do IndexedDB sozinha revela dados");
+const camadaBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: guardado.iv }, guardado.k, guardado.ct));
+const camada = new TextDecoder().decode(camadaBytes);
+// marcadores longos do conteúdo real (bytes aleatórios não os produzem); e a 2ª camada só abre com o segredo externo
+if (/public\.agent_runs|public\.zevanory_funnel|zpc_records/.test(camada) || (() => { try { JSON.parse(camada); return true; } catch { return false; } })()) falha("a chave do IndexedDB sozinha revela dados");
+const segChave = await crypto.subtle.importKey("raw", Uint8Array.from(SEG.match(/../g).map((x) => parseInt(x, 16))), "AES-GCM", false, ["decrypt"]);
+const interno = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: guardado.iv1 }, segChave, camadaBytes));
+if (!/public\.agent_runs/.test(interno)) falha("estrutura de 2 camadas não confere");
 console.log("PASS coletor v1.3: chave não exportável; com só o IndexedDB, o conteúdo continua cifrado (2ª camada)");
 // Aba nova: sem segredo recusa; segredo errado = ilegível e nada apagado; segredo certo = mesmo lote do CLI.
 ss.clear(); new Function(fs.readFileSync(new URL("./coletor-s4.js", import.meta.url), "utf8"))();
