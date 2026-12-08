@@ -76,13 +76,20 @@ export async function storeReviewSummary(cache, products, now = Date.now()) {
   if (!cache) return;
   try { await cache.put(new Request(REVIEW_SUMMARY_CACHE_KEY), new Response(JSON.stringify({ v: 1, at: new Date(now).toISOString(), products }), { headers: { "content-type": "application/json", "cache-control": `max-age=${REVIEW_SUMMARY_TTL_S}` } })); } catch {}
 }
-// L1 Neon (OSFI-005, 08/12): o resumo PÚBLICO também fica numa cópia GLOBAL no KV, além do Cache API por colo.
+// L1 Neon (OSFI-005/006, 08/12): o resumo PÚBLICO também fica numa cópia GLOBAL no KV, além do Cache API por colo.
 // Evidência: 84% dos despertares do Neon de 06–07/12 começaram 0–30 s depois de uma execução do monitor P18 (que abre as
 // páginas de produto a cada 5 min; cada página chama este resumo) e a cópia por colo vence em 1 h em cada colo do runner.
-// Contrato: o resumo só muda quando um cliente avalia; o POST /avaliar regrava a cópia do KV na hora. A cópia vale até
-// REVIEW_SUMMARY_KV_MAX_AGE_S (24 h) para limitar a deriva de qualquer mudança fora desse caminho; vencida, ausente,
-// malformada ou KV fora => lê o banco (comportamento anterior). A idade e a origem vão na resposta; nada aqui é prova
-// de saúde, decisão comercial, entrega ou pagamento (só o selo "★ média · N avaliações", com N >= 3).
+// Contrato de PROPAGAÇÃO (não é instantâneo): uma avaliação nova aparece (a) no colo onde entrou, na hora; (b) nos colos
+// sem cópia local, depois da propagação do KV (eventual; ~60 s pela documentação da Cloudflare); (c) nos colos com cópia
+// local, em até 1 h (mesmo contrato do #1123, idade declarada); mais até 10 min no cache em memória do Worker de vendas
+// e até 10 min em caches HTTP (max-age da resposta). Teto declarado: ~1 h 21 min. Se a regravação do KV falhar (e a
+// exclusão também), a cópia anterior pode seguir até o fim da validade dela (REVIEW_SUMMARY_KV_MAX_AGE_S = 24 h, contada
+// da consulta real): a falha é registrada (log sanitizado `reviews_summary_kv_update_failed`), a avaliação do cliente
+// continua gravada e a resposta dele não muda. Vencida, ausente, malformada ou KV fora => lê o banco (comportamento
+// anterior). Ordem: cada cópia carrega o instante da consulta real (`at`, tirado ANTES da consulta); uma leitura do banco
+// só grava se não houver no KV cópia válida mais nova (uma consulta antiga que termina depois não sobrescreve a nova).
+// A chave guarda SÓ: offer_id público -> {count, average} e {v, at}. Nada aqui é prova de saúde, decisão comercial,
+// entrega ou pagamento (só o selo "★ média · N avaliações", com N >= 3).
 export const REVIEW_SUMMARY_KV_KEY = "reviews:summary:v1";
 export const REVIEW_SUMMARY_KV_MAX_AGE_S = 24 * 3600;
 export async function kvReviewSummary(kv, now = Date.now()) {
@@ -97,10 +104,15 @@ export async function kvReviewSummary(kv, now = Date.now()) {
     return { products: v.products, at: v.at };
   } catch { return null; }
 }
-export async function storeKvReviewSummary(kv, products, now = Date.now()) {
+export async function storeKvReviewSummary(kv, products, now = Date.now(), { onlyIfNewer = false } = {}) {
   if (!kv || typeof kv.put !== "function") return false;
-  try { await kv.put(REVIEW_SUMMARY_KV_KEY, JSON.stringify({ v: 1, at: new Date(now).toISOString(), products }), { expirationTtl: REVIEW_SUMMARY_KV_MAX_AGE_S + 3600 }); return true; } catch { return false; }
+  try {
+    if (onlyIfNewer) { const cur = await kvReviewSummary(kv); if (cur && Date.parse(cur.at) > now) return true; }  // já há cópia mais nova: nada a fazer
+    await kv.put(REVIEW_SUMMARY_KV_KEY, JSON.stringify({ v: 1, at: new Date(now).toISOString(), products }), { expirationTtl: REVIEW_SUMMARY_KV_MAX_AGE_S + 3600 });
+    return true;
+  } catch { return false; }
 }
+const logKvFailure = (stage) => { try { console.error("reviews_summary_kv_update_failed", JSON.stringify({ stage })); } catch {} };
 export async function handleReviews(request, env, { sqlFactory, cache = globalThis.caches?.default } = {}) {
   const url = new URL(request.url);
   if (url.pathname !== "/avaliar" && url.pathname !== "/api/reviews/summary") return null;
@@ -130,7 +142,7 @@ export async function handleReviews(request, env, { sqlFactory, cache = globalTh
   if (url.pathname === "/api/reviews/summary") {
     if (request.method !== "GET") return json(405, { ok: false });
     const diag = createDiag("/api/reviews/summary", { rid: ridFrom(request) });
-    try { const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products); await storeKvReviewSummary(env.ZEVANORY_PRIVATE_ARTIFACTS, products); return json(200, { ok: true, minimum: MIN_PUBLIC, products, summary_checked_at: new Date().toISOString(), summary_age_s: 0, summary_cached: false }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
+    try { const t0 = Date.now(); const products = await reviewSummary(sql, diag); await storeReviewSummary(cache, products, t0); await storeKvReviewSummary(env.ZEVANORY_PRIVATE_ARTIFACTS, products, t0, { onlyIfNewer: true }); return json(200, { ok: true, minimum: MIN_PUBLIC, products, summary_checked_at: new Date().toISOString(), summary_age_s: 0, summary_cached: false }, { "cache-control": "public, max-age=600", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
     catch { return json(200, { ok: true, minimum: MIN_PUBLIC, products: {} }, { "cache-control": "no-store", "server-timing": diag.serverTiming(), [DIAG_RID_HEADER]: diag.rid }); }
   }
 
@@ -154,10 +166,20 @@ export async function handleReviews(request, env, { sqlFactory, cache = globalTh
       on conflict (order_id) do update set rating = excluded.rating, comment = excluded.comment, publish_consent = excluded.publish_consent, updated_at = now()`,
     [orderId, String(order.offer_id || ""), rating, comment || null, consent]);
   try { await cache?.delete?.(new Request(REVIEW_SUMMARY_CACHE_KEY)); } catch {}
-  // L1: a avaliação nova regrava a cópia GLOBAL na hora (sem isso, outros colos veriam o resumo antigo por até 24 h).
-  // Falha ao regravar = apaga a cópia do KV (a próxima leitura vai ao banco); nunca deixa uma cópia antiga como atual.
-  try { const fresh = await reviewSummary(sql); if (!(await storeKvReviewSummary(env.ZEVANORY_PRIVATE_ARTIFACTS, fresh))) await env.ZEVANORY_PRIVATE_ARTIFACTS?.delete?.(REVIEW_SUMMARY_KV_KEY); }
-  catch { try { await env.ZEVANORY_PRIVATE_ARTIFACTS?.delete?.(REVIEW_SUMMARY_KV_KEY); } catch {} }
+  // L1: a avaliação nova regrava a cópia GLOBAL (o banco já está acordado pelo INSERT; nenhuma consulta extra fora dele).
+  // Falha ao regravar => tenta apagar; falha também ao apagar => registra e a cópia anterior segue até a validade dela.
+  // Nada disso muda a resposta do cliente: a avaliação já está gravada.
+  {
+    const kv = env.ZEVANORY_PRIVATE_ARTIFACTS;
+    let fresh = null, t0 = Date.now();
+    try { fresh = await reviewSummary(sql); } catch { logKvFailure("summary_query"); }
+    if (!(fresh && await storeKvReviewSummary(kv, fresh, t0, { onlyIfNewer: true }))) {
+      if (fresh) logKvFailure("write");
+      let apagou = false;
+      try { if (kv && typeof kv.delete === "function") { await kv.delete(REVIEW_SUMMARY_KV_KEY); apagou = true; } } catch {}
+      if (!apagou) logKvFailure("delete");
+    }
+  }
   try {
     await env.ZEVANORY_PRIVATE_ARTIFACTS?.put?.(`zpc-activity:v1:support:${Date.now()}:review-${orderId.slice(0, 8)}`, JSON.stringify({
       title: `Avaliação ${rating}/5 · ${String(order.offer_id || "")}${rating <= 3 ? " · ATENÇÃO" : ""}`,
