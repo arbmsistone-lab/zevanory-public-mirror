@@ -214,3 +214,28 @@ O worker grava `day` em **UTC** (`worker/funnel.mjs`). O backup foi às 05:53Z d
 - lote vencido apagado e recusado.
 
 **Limite declarado:** quem tem acesso ao perfil do navegador do proprietário por até 72 h pode usar o lote pelo próprio console, mas não extrair a chave. Esse risco é o mesmo da sessão Neon aberta nesse navegador.
+
+## 11. Adendo v1.3 (08/12/2026): descarte comprovado e segredo fora do navegador (auditoria OSFI-003 §7)
+
+**FAIL corrigido.** Na v1.2, `apagarBanco` resolvia a promessa em sucesso, erro **e** bloqueio, de modo que podia dizer "apagado" sem prova. Na v1.3:
+
+- **Descarte aprovado** só com `onsuccess` **e** o banco ausente de `indexedDB.databases()`.
+- **Falhas explícitas, sem nova tentativa automática:**
+  - `DESCARTE_ERRO` (`onerror` ou exceção);
+  - `DESCARTE_BLOQUEADO` (`onblocked`, causado por outra conexão aberta na origem; as conexões do coletor fecham sempre no `finally`);
+  - `DESCARTE_NAO_CONFIRMADO` (sucesso relatado, mas o banco continua listado);
+  - `DESCARTE_NAO_VERIFICAVEL` (sem a API de listagem).
+- **Lote vencido:** `LOTE_VENCIDO_APAGADO` só aparece com descarte comprovado. Sem prova, o resultado é `LOTE_VENCIDO_DESCARTE_FALHOU`.
+- **Exposição reduzida, não só declarada:**
+  - o lote é cifrado **duas vezes**: pela chave não exportável do IndexedDB e por uma chave derivada de um **segredo de 32 bytes que o executor entrega em cada sessão** (`preparar(b64, segredo)`);
+  - esse segredo vive só na memória da aba;
+  - **em repouso**, quem tiver só o IndexedDB da origem não decifra o lote (o CI prova que a camada externa devolve só o segundo cifrado);
+  - quem tiver só o segredo também não decifra (falta a chave não exportável e o cifrado, que ficam no navegador).
+- **Sem segredo:** `SEM_SEGREDO_EXTERNO`, e nada é gravado.
+- **Segredo errado ou corrupção:** `LOTE_ILEGIVEL`, e nada é apagado sozinho (o procedimento manda apagar).
+
+**Risco residual declarado:** **durante** a sessão de uso, com o segredo em memória, um código malicioso da mesma origem ainda consegue decifrar o lote. A exposição é a mesma dos resultados da consulta exibidos na própria página.
+
+**Validade:** as 72 h são **lógicas**. Não há descarte automático sem nova execução.
+
+**SQL homologado inalterado.**
