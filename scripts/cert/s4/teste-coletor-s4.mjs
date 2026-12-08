@@ -72,7 +72,7 @@ if ((await S4n.estagio()).erro !== "LOTE_ILEGIVEL") falha("corrupção"); await 
 console.log("PASS coletor v1.3: lote corrompido é recusado (LOTE_ILEGIVEL), nada apagado sozinho");
 // Descarte com ERRO: nunca "apagado".
 const delOrig = indexedDB.deleteDatabase.bind(indexedDB);
-indexedDB.deleteDatabase = () => { const r = {}; setTimeout(() => r.onerror?.(), 0); return r; };
+indexedDB.deleteDatabase = () => { const r = {}; queueMicrotask(() => r.onerror?.()); return r; };
 const agora = Date.now; Date.now = () => agora() + 72 * 3600 * 1000 + 1;
 const ve = await S4n.estagio(); Date.now = agora;
 if (ve.erro !== "LOTE_VENCIDO_DESCARTE_FALHOU" || ve.falha !== "DESCARTE_ERRO") falha("vencido com erro de descarte " + JSON.stringify(ve));
@@ -81,14 +81,14 @@ const ae = await S4n.apagar(); if (ae.descartado !== false || ae.falha !== "DESC
 indexedDB.deleteDatabase = () => { throw new Error("interrompido"); };
 const ai = await S4n.apagar(); if (ai.descartado !== false || ai.falha !== "DESCARTE_ERRO") falha("apagar interrompido " + JSON.stringify(ai));
 // Exclusão "bem-sucedida" sem efeito real: o banco continua listado -> DESCARTE_NAO_CONFIRMADO.
-indexedDB.deleteDatabase = () => { const r = {}; setTimeout(() => r.onsuccess?.(), 0); return r; };
+indexedDB.deleteDatabase = () => { const r = {}; queueMicrotask(() => r.onsuccess?.()); return r; };
 const an = await S4n.apagar(); if (an.descartado !== false || an.falha !== "DESCARTE_NAO_CONFIRMADO") falha("sucesso falso " + JSON.stringify(an));
 indexedDB.deleteDatabase = delOrig;
 console.log("PASS coletor v1.3: erro, interrupção e sucesso sem efeito NUNCA são declarados como descarte");
 // Bloqueio: outra conexão aberta na origem impede a exclusão -> DESCARTE_BLOQUEADO.
 const aberta = await new Promise((ok) => { const r = indexedDB.open("s4-lote", 1); r.onsuccess = () => ok(r.result); });
 const ab = await S4n.apagar(); if (ab.descartado !== false || ab.falha !== "DESCARTE_BLOQUEADO") falha("bloqueio " + JSON.stringify(ab));
-aberta.close(); await new Promise((r) => setTimeout(r, 10));
+aberta.close(); await new Promise((r) => queueMicrotask(r));
 console.log("PASS coletor v1.3: bloqueio por conexão aberta é falha explícita");
 // Vencido com descarte efetivo.
 await S4n.preparar(b, SEG);
