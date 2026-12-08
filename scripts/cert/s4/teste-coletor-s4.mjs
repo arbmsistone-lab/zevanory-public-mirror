@@ -90,8 +90,11 @@ const aberta = await new Promise((ok) => { const r = indexedDB.open("s4-lote", 1
 const ab = await S4n.apagar(); if (ab.descartado !== false || ab.falha !== "DESCARTE_BLOQUEADO") falha("bloqueio " + JSON.stringify(ab));
 aberta.close(); await new Promise((r) => queueMicrotask(r));
 console.log("PASS coletor v1.3: bloqueio por conexão aberta é falha explícita");
-// Vencido com descarte efetivo.
-await S4n.preparar(b, SEG);
+// Observação real do IndexedDB: um delete "bloqueado" fica pendente e conclui quando a outra conexão fecha. O coletor
+// já devolveu falha (conservador); o estado final é conferido por databases(), nunca presumido.
+await new Promise((r) => setTimeout(r, 0));
+// Vencido com descarte efetivo (novo lote).
+await S4n.preparar(b, SEG); await S4n.coletar(); if ((await S4n.processar()).erro) falha("reprocessar");
 Date.now = () => agora() + 72 * 3600 * 1000 + 1; const v = await S4n.estagio(); Date.now = agora;
 if (v.erro !== "LOTE_VENCIDO_APAGADO" || (await indexedDB.databases()).some((d) => d.name === "s4-lote")) falha("validade " + JSON.stringify(v));
 console.log("PASS coletor v1.2/1.3: lote vencido (> 72 h) só é dado como apagado com descarte comprovado");
