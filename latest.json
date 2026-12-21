@@ -1,10 +1,10 @@
 {
   "schema": "zevanory-p25-weekly-review/v1",
   "process": "P25",
-  "week": "2026-W51",
-  "reviewed_on": "2026-12-15",
+  "week": "2026-W52",
+  "reviewed_on": "2026-12-21",
   "run": {
-    "run_id": "49492389662",
+    "run_id": "50885848604",
     "commit_sha": "f12c9fda79b805cb32d8b0017d76b55c973789d4"
   },
   "evidence_label": "SINTÉTICA (revisão automática de registros; nenhuma ocorrência real avaliada)",
