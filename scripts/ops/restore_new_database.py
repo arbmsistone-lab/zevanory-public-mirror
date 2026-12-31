@@ -47,7 +47,7 @@ RUNTIME_ALTER = re.compile(r"alter table\s+(?:public\.)?([a-z_][a-z0-9_]*)\s+add
 
 
 def fail(msg):
-    print(f"::error title=RESTORE_NEW_DATABASE::{msg}")
+    print("::error title=RESTORE_NEW_DATABASE::" + (str(msg) if bpa.detailed_log() else bpa.public_reason(msg)))
     raise SystemExit(2)
 
 
@@ -178,7 +178,7 @@ def restore_full(env, tables_json, manifest_tables, extra_ddl=()):
         fail("target_not_empty")
     migrations = sorted(glob.glob(os.path.join(ROOT, "db", "migrations", "*.sql")))
     if len(migrations) != 30:
-        fail(f"migrations_expected_30_found_{len(migrations)}")
+        fail(f"migrations_expected_30 found={len(migrations)}")
     for m in migrations:
         psql(open(m, encoding="utf-8").read(), env)
     names, ddl = runtime_ddl()
@@ -261,8 +261,7 @@ def load_archive(out_dir):
     P20_BACKUP_KEYS; sem a chave a restauração recusa (nunca restaura conteúdo não verificado). Com relatório v2
     embutido, o HMAC é conferido de novo e o conjunto de tabelas tem de ser exatamente o das elegíveis do plano."""
     passphrase = bpa.passphrase_or_fail()
-    with open(os.path.join(out_dir, "manifest.json"), encoding="utf-8") as f:
-        manifest = json.load(f)
+    manifest = bpa.load_manifest(out_dir, bpa.passphrase_or_fail())
     with open(os.path.join(out_dir, "archive.enc"), "rb") as f:
         blob = f.read()
     if bpa.sha256_hex(blob) != manifest["ciphertext_sha256"]:
@@ -327,9 +326,10 @@ def main(argv=None):
     report.update({"mode": a.mode, "day": manifest["day"], "contract": meta["contract"], "auth_state": meta["auth_state"],
                    "estado": "completo" if meta["contract"] == 2 and meta["auth_state"] == bpa.AUTH_OK else meta["auth_state"]})
     bpa.note("RESTORE_NEW_DATABASE", {k: v for k, v in report.items() if k != "tables"})
-    print(json.dumps({"tables": {t: v["rows"] for t, v in report["tables"].items()}}, sort_keys=True))
+    if bpa.detailed_log():
+        print(json.dumps({"tables": {t: v["rows"] for t, v in report["tables"].items()}}, sort_keys=True))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(bpa.guarded(main, "RESTORE_NEW_DATABASE", 2))

@@ -50,7 +50,7 @@ class PreserveTests(unittest.TestCase):
     def test_archive_then_verify_roundtrip_without_leaking_data(self):
         kv = FakeKV(fake_parts())
         with tempfile.TemporaryDirectory() as d:
-            man, log1 = self.run_mode(["archive", "--out", d, "--expected-tables", "3", "--expected-rows", "3"], kv)
+            man, log1 = self.run_mode(["archive", "--legacy-v1", "--day", "2026-10-14", "--out", d, "--expected-tables", "3", "--expected-rows", "3"], kv)
             self.assertEqual(man["totals"], {"parts": 3, "tables": 3, "rows": 3})
             with mock.patch.dict(os.environ, {"BACKUP_ARCHIVE_PASSPHRASE": PASS}), redirect_stdout(io.StringIO()) as b:
                 res = m.mode_verify(m.argparse.Namespace(out=d), restore=False)
@@ -71,12 +71,12 @@ class PreserveTests(unittest.TestCase):
     def test_expected_counts_enforced(self):
         kv = FakeKV(fake_parts())
         with tempfile.TemporaryDirectory() as d, self.assertRaises(SystemExit):
-            self.run_mode(["archive", "--out", d, "--expected-tables", "51", "--expected-rows", "18142"], kv)
+            self.run_mode(["archive", "--legacy-v1", "--day", "2026-10-14", "--out", d, "--expected-tables", "51", "--expected-rows", "18142"], kv)
 
     def test_tampered_archive_rejected(self):
         kv = FakeKV(fake_parts())
         with tempfile.TemporaryDirectory() as d:
-            self.run_mode(["archive", "--out", d, "--expected-tables", "3", "--expected-rows", "3"], kv)
+            self.run_mode(["archive", "--legacy-v1", "--day", "2026-10-14", "--out", d, "--expected-tables", "3", "--expected-rows", "3"], kv)
             p = os.path.join(d, "archive.enc")
             b = bytearray(open(p, "rb").read()); b[-1] ^= 1; open(p, "wb").write(bytes(b))
             with mock.patch.dict(os.environ, {"BACKUP_ARCHIVE_PASSPHRASE": PASS}), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
@@ -94,14 +94,14 @@ class PreserveTests(unittest.TestCase):
     def test_missing_part_fails_inspect(self):
         parts = fake_parts(); del parts[2]
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
-            self.run_mode(["inspect"], FakeKV(parts))
+            self.run_mode(["inspect", "--day", "2026-10-14"], FakeKV(parts))
 
     def test_kv_extend_requires_exact_confirmation_and_never_touches_original(self):
         kv = FakeKV(fake_parts())
         with self.assertRaises(SystemExit):
-            self.run_mode(["kv-extend"], kv)
+            self.run_mode(["kv-extend", "--day", "2026-10-14"], kv)
         before = dict(kv.store)
-        self.run_mode(["kv-extend", "--confirm", "PRESERVAR 2026-10-14", "--ttl-days", "75"], kv)
+        self.run_mode(["kv-extend", "--day", "2026-10-14", "--confirm", "PRESERVAR 2026-10-14", "--ttl-days", "75"], kv)
         for k, v in before.items():
             self.assertEqual(kv.store[k], v)
         self.assertEqual(sorted(k for k, _ in kv.puts), sorted(m.preserved_key("2026-10-14", p) for p in range(3)))
@@ -162,12 +162,12 @@ class EncryptedBundleTests(unittest.TestCase):
         return res, buf.getvalue()
 
     def archive(self, d, keys=None, parts=None):
-        return self.run_mode(["archive", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "3"], FakeKV(parts or enc_parts(), DAY), keys)
+        return self.run_mode(["archive", "--legacy-v1", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "3"], FakeKV(parts or enc_parts(), DAY), keys)
 
     def rewrite(self, d, fn, outer_only=True):
         """Adultera um envelope DENTRO do archive.enc, recifrando com a senha (atacante que tem a senha). outer_only:
         recalcula só os hashes do arquivo; senão também parts_sha256 (só a tag/estrutura do envelope pode pegar)."""
-        man = json.load(open(os.path.join(d, "manifest.json")))
+        man = m.load_manifest(d, PASS)
         doc = json.loads(m.decrypt(open(os.path.join(d, "archive.enc"), "rb").read(), PASS))
         doc["parts"]["1"] = fn(doc["parts"]["1"])
         pt = json.dumps(doc, separators=(",", ":")).encode()
@@ -176,7 +176,8 @@ class EncryptedBundleTests(unittest.TestCase):
         man["plaintext_sha256"], man["ciphertext_sha256"] = m.sha256_hex(pt), m.sha256_hex(blob)
         if not outer_only:
             man["parts_sha256"]["1"] = m.sha256_hex(doc["parts"]["1"].encode())
-        json.dump(man, open(os.path.join(d, "manifest.json"), "w"))
+        json.dump(m.public_manifest(man), open(os.path.join(d, "manifest.json"), "w"))
+        open(os.path.join(d, "manifest.enc"), "wb").write(m.encrypt(json.dumps(man).encode(), PASS))
 
     def test_kat_node_envelope_opens_in_python(self):
         ring = m.parse_keyring(KAT_KEY)
@@ -257,6 +258,171 @@ class EncryptedBundleTests(unittest.TestCase):
             m.parse_keyring(KAT_KEY[:-8])
         self.assertIn("backup_keyring_malformed", out.getvalue())
         self.assertNotIn(KAT_KEY[:20], out.getvalue())
+
+
+# ---------------- OE-009: destino público, retenção relativa, contagens também no v2, relatório por dia ----------------
+class PublicDestinationTests(unittest.TestCase):
+    DAY4 = "2026-11-02"
+
+    def kv4(self, report_day=None, day_copy=False, rows=1):
+        """Quatro partes v2 autenticadas, todas sintéticas."""
+        names = [f"tab_secreta_{i}" for i in range(4)]
+        raw = {i: seal(json.dumps({n: json.dumps([{"i": 1}] * rows)}), self.DAY4, i, KAT_KEY).encode() for i, n in enumerate(names)}
+        kv = FakeKV(raw, self.DAY4)
+        if report_day:
+            kv.store[m.REPORT_KEY] = json.dumps({"contract": 2, "day": report_day}).encode()
+        if day_copy:
+            kv.store[m.DAY_REPORT_KEY + self.DAY4] = json.dumps({"contract": 2, "day": self.DAY4, "marca": "copia"}).encode()
+        return kv, names
+
+    def go(self, argv, kv, keys=KAT_KEY):
+        buf = io.StringIO()
+        env = {"BACKUP_ARCHIVE_PASSPHRASE": PASS, "CLOUDFLARE_API_TOKEN": "t", "P20_BACKUP_KEYS": keys}
+        with mock.patch.dict(os.environ, env), mock.patch.object(m, "kv_list", kv.list), mock.patch.object(m, "kv_get", kv.get), redirect_stdout(buf):
+            try:
+                return m.main(argv), buf.getvalue()
+            except SystemExit:
+                return None, buf.getvalue()
+
+    def test_public_files_and_log_have_no_table_names_counts_or_kid(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, log = self.go(["archive", "--legacy-v1", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "3"], FakeKV(enc_parts(), DAY))
+            pub = open(os.path.join(d, "manifest.json")).read()
+            sealed = open(os.path.join(d, "manifest.enc"), "rb").read()
+            for name in ("zevanory_leads", "orders", "empty_table", KAT_KID, "zpc:backup"):
+                self.assertNotIn(name, pub); self.assertNotIn(name, log); self.assertNotIn(name.encode(), sealed)
+            self.assertFalse({"tables", "totals", "sources", "parts", "parts_sha256", "plaintext_sha256"} & set(json.loads(pub)))
+            self.assertEqual(sorted(m.load_manifest(d, PASS)["tables"]), ["empty_table", "orders", "zevanory_leads"])
+
+    def test_public_manifest_must_agree_with_sealed_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.go(["archive", "--legacy-v1", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "3"], FakeKV(enc_parts(), DAY))
+            p = os.path.join(d, "manifest.json"); pub = json.load(open(p)); pub["complete"] = not pub["complete"]; json.dump(pub, open(p, "w"))
+            with redirect_stdout(io.StringIO()) as b, self.assertRaises(SystemExit):
+                m.load_manifest(d, PASS)
+            self.assertIn("public_manifest_mismatch", b.getvalue())
+            os.remove(os.path.join(d, "manifest.enc"))
+            with redirect_stdout(io.StringIO()) as b, self.assertRaises(SystemExit):
+                m.load_manifest(d, PASS)
+            self.assertIn("sealed_manifest_missing", b.getvalue())
+
+    def test_day_and_counts_have_no_default(self):
+        kv = FakeKV(enc_parts(), DAY)
+        self.assertIn("invalid_day", self.go(["archive"], kv)[1])
+        self.assertIn("expected_counts_required", self.go(["archive", "--day", DAY], kv)[1])
+
+    def test_retention_is_relative_to_creation(self):
+        ok = m.retention_ok
+        self.assertTrue(ok("2026-12-31T00:00:00Z", "2027-03-31T00:00:00Z"))
+        self.assertTrue(ok("2026-12-31T00:00:10Z", "2027-03-30T23:59:50Z"))
+        self.assertFalse(ok("2026-12-31T00:00:00Z", "2027-03-30T00:00:00Z"))  # 89 dias
+        self.assertFalse(ok("2026-12-31T00:00:00Z", "2027-01-30T00:00:00Z"))  # 30 dias: a regra antiga (01/12/2026) aprovava
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            m.main(["check-retention", "--created-at", "2026-12-31T00:00:00Z", "--expires-at", "2027-01-30T00:00:00Z"])
+        with self.assertRaises(ValueError):
+            ok("", "")
+
+    def test_report_overwritten_by_later_day_is_named_not_treated_as_legacy(self):
+        kv, _ = self.kv4(report_day="2026-11-03")
+        _, log = self.go(["archive", "--day", self.DAY4, "--out", "/nao-usado", "--expected-tables", "4", "--expected-rows", "4"], kv)
+        self.assertIn("approved_report_missing_for_day", log)
+
+    def test_failed_day_without_report_is_never_archived(self):
+        """Dia reprovado: três partes no KV, nenhum relatório aprovado."""
+        with tempfile.TemporaryDirectory() as d:
+            _, log = self.go(["archive", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "3"], FakeKV(enc_parts(), DAY))
+            self.assertIn("approved_report_missing_for_day", log)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_day_copy_of_report_wins_over_overwritten_main_key(self):
+        kv, _ = self.kv4(report_day="2026-11-03", day_copy=True)
+        with mock.patch.object(m, "kv_list", kv.list), mock.patch.object(m, "kv_get", kv.get):
+            self.assertEqual(json.loads(m.read_report("t", self.DAY4))["marca"], "copia")
+        kv.store[m.DAY_REPORT_KEY + self.DAY4] = b'{"contract":2,"day":"2026-11-09"}'
+        with mock.patch.object(m, "kv_list", kv.list), mock.patch.object(m, "kv_get", kv.get), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            m.read_report("t", self.DAY4)
+
+
+# ---------------- OE-010: sentinelas no log público ----------------
+class PublicLogTests(unittest.TestCase):
+    TAB, N = "sentinela_tabela_secreta", 48613
+
+    def out(self, fn, **env):
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "ZEVANORY_LOG_DETALHADO": "1", "BACKUP_ARCHIVE_PASSPHRASE": PASS, **env}), redirect_stdout(buf):
+            try:
+                fn()
+            except SystemExit:
+                pass
+        return buf.getvalue()
+
+    def clean(self, text):
+        self.assertNotIn(self.TAB, text); self.assertNotIn(str(self.N), text)
+        return text
+
+    def test_every_fail_message_in_both_scripts_is_reduced(self):
+        """Toda chamada fail(...) dos dois scripts, com sentinela no lugar de cada valor interpolado."""
+        import re
+        base = os.path.dirname(m.__file__); n = 0
+        for f in ("backup_preserve_archive.py", "restore_new_database.py"):
+            for lit in re.findall(r'fail\(f?"([^"]*)"', open(os.path.join(base, f), encoding="utf-8").read()):
+                for val in (self.TAB, str(self.N)):
+                    msg = re.sub(r"\{[^}]*\}", val, lit) + " " + val
+                    if re.search(r"(?:part|parts|sqlstate|expires_at|min_days)=" + val, msg):
+                        continue  # campo da lista fechada: índice de parte, código SQL ou data
+                    self.clean(self.out(lambda: m.fail(msg))); n += 1
+        self.assertGreater(n, 60)
+
+    def test_public_source_file_name_survives_but_nothing_beside_it(self):
+        t = self.clean(self.out(lambda: m.fail(f"runtime_ddl_interpolated fixture.mjs {self.TAB} {self.N}")))
+        self.assertIn("runtime_ddl_interpolated fixture.mjs", t)
+
+    def test_note_keeps_only_the_closed_list(self):
+        p = {"day": "2026-01-01", "tables": self.N, "rows": self.N, "nome": self.TAB, "totals": {"rows": self.N}, "restore": {"rows": self.N}, "parts": {self.TAB: 1}, "complete": True}
+        self.assertEqual(json.loads(self.clean(self.out(lambda: m.note("T", p))).split("::", 2)[2]), {"day": "2026-01-01", "complete": True})
+
+    def test_unexpected_exception_shows_only_its_type(self):
+        def boom():
+            raise ValueError(f"{self.TAB} {self.N}")
+        self.assertIn("tipo=ValueError", self.clean(self.out(lambda: m.guarded(boom, "T"))))
+
+    def test_restore_failures_do_not_name_the_table(self):
+        r = mock.Mock(returncode=1, stdout="", stderr=self.TAB)
+        with mock.patch.object(m.subprocess, "run", return_value=r):
+            self.assertIn("restore_failed", self.clean(self.out(lambda: m.restore_into_postgres({self.TAB: "[]"}))))
+
+    def test_wrong_restored_count_does_not_name_the_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            parts = {i: json.dumps({f"{self.TAB}_{i}": "[]"}).encode() for i in range(3)}
+            kv = FakeKV(parts, DAY)
+            with mock.patch.object(m, "kv_list", kv.list), mock.patch.object(m, "kv_get", kv.get), mock.patch.object(m, "restore_into_postgres", lambda t: {k: self.N for k in t}):
+                a = self.out(lambda: m.main(["archive", "--legacy-v1", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "1"]), CLOUDFLARE_API_TOKEN="t")
+                self.assertIn("rows_mismatch", self.clean(a))
+                kv_fix = os.path.join(d, "kv.json"); json.dump({k: v.decode() for k, v in kv.store.items()}, open(kv_fix, "w"))
+                self.clean(self.out(lambda: m.main(["archive", "--legacy-v1", "--day", DAY, "--out", d, "--kv-fixture", kv_fix])))
+                m.KV_FIXTURE = None
+                v = self.out(lambda: m.main(["verify", "--out", d]))
+                self.assertIn("restore_count_mismatch", self.clean(v))
+
+    def test_detail_can_never_be_turned_on_in_actions(self):
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "ZEVANORY_LOG_DETALHADO": "1"}):
+            self.assertFalse(m.detailed_log())
+
+    def test_require_complete_refuses_legacy_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            kv = FakeKV(enc_parts(), DAY)
+            with mock.patch.object(m, "kv_list", kv.list), mock.patch.object(m, "kv_get", kv.get):
+                t = self.out(lambda: m.main(["archive", "--legacy-v1", "--require-complete", "--day", DAY, "--out", d, "--expected-tables", "3", "--expected-rows", "3"]), CLOUDFLARE_API_TOKEN="t", P20_BACKUP_KEYS=KAT_KEY)
+            self.assertIn("archive_not_complete", t); self.assertEqual(os.listdir(d), [])
+
+    def test_expected_counts_come_from_the_event_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = os.path.join(d, "ev.json"); kv = FakeKV(enc_parts(), DAY)
+            args = ["archive", "--legacy-v1", "--day", DAY, "--out", os.path.join(d, "o"), "--expected-from-event"]
+            for inputs, want in (({"expected_tables": "3", "expected_rows": "3"}, "BACKUP_PRESERVE_ARCHIVE"), ({"expected_tables": "3", "expected_rows": str(self.N)}, "rows_mismatch"), ({"expected_tables": "3"}, "expected_counts_required")):
+                json.dump({"inputs": inputs}, open(ev, "w"))
+                with mock.patch.object(m, "kv_list", kv.list), mock.patch.object(m, "kv_get", kv.get):
+                    self.assertIn(want, self.clean(self.out(lambda: m.main(args), CLOUDFLARE_API_TOKEN="t", P20_BACKUP_KEYS=KAT_KEY, GITHUB_EVENT_PATH=ev)))
 
 
 if __name__ == "__main__":

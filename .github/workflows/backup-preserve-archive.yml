@@ -21,15 +21,12 @@ on:
       day:
         description: "Dia do backup (AAAA-MM-DD)"
         required: true
-        default: "2026-10-14"
       expected_tables:
-        description: "Tabelas esperadas (run 38547624427)"
+        description: "Tabelas esperadas (do log do backup do dia)"
         required: true
-        default: "51"
       expected_rows:
-        description: "Linhas esperadas (run 38547624427)"
+        description: "Linhas esperadas (do log do backup do dia)"
         required: true
-        default: "18142"
       kv_extend_confirm:
         description: "Só para kv-extend: digite exatamente PRESERVAR <dia>"
         required: false
@@ -68,8 +65,8 @@ jobs:
         run: python scripts/ops/backup_preserve_archive.py inspect --day "$IN_DAY"
       - name: Archive (encrypt + manifest)
         if: inputs.mode == 'archive'
-        env: { IN_DAY: "${{ inputs.day }}", IN_TABLES: "${{ inputs.expected_tables }}", IN_ROWS: "${{ inputs.expected_rows }}", P20_BACKUP_KEYS: "${{ secrets.P20_BACKUP_KEYS }}" }
-        run: python scripts/ops/backup_preserve_archive.py archive --day "$IN_DAY" --expected-tables "$IN_TABLES" --expected-rows "$IN_ROWS" --out preserve-out
+        env: { IN_DAY: "${{ inputs.day }}", P20_BACKUP_KEYS: "${{ secrets.P20_BACKUP_KEYS }}" }
+        run: python scripts/ops/backup_preserve_archive.py archive --day "$IN_DAY" --expected-from-event --require-complete --out preserve-out
       - name: Upload encrypted archive (90 days)
         id: upload
         if: inputs.mode == 'archive'
@@ -78,20 +75,19 @@ jobs:
           name: zevanory-backup-${{ inputs.day }}-encrypted
           path: |
             preserve-out/archive.enc
+            preserve-out/manifest.enc
             preserve-out/manifest.json
           retention-days: 90
           if-no-files-found: error
-      - name: Retention must outlive the Neon reset (01/11) with margin (repo setting may cap it)
+      - name: Retention must be 90 days counted from the creation of this artifact (repo setting may cap it)
         if: inputs.mode == 'archive'
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
         run: |
           set -euo pipefail
-          exp=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq .expires_at)
-          echo "::notice title=BACKUP_PRESERVE_RETENTION::artifact=$ARTIFACT_ID expires_at=$exp"
-          python3 -c "import sys,datetime as d; e=d.datetime.fromisoformat(sys.argv[1].replace('Z','+00:00')); sys.exit(0 if e>=d.datetime(2026,12,1,tzinfo=d.timezone.utc) else 1)" "$exp" \
-            || { echo "::error title=BACKUP_PRESERVE_RETENTION::expires before 2026-12-01; raise the repository artifact retention to 90 days"; exit 1; }
+          read -r created exp < <(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '"\(.created_at) \(.expires_at)"')
+          python scripts/ops/backup_preserve_archive.py check-retention --created-at "$created" --expires-at "$exp" --min-days 90
       - name: KV copy with extended retention (WRITE, confirmation phrase required)
         if: inputs.mode == 'kv-extend'
         env: { IN_DAY: "${{ inputs.day }}", IN_CONFIRM: "${{ inputs.kv_extend_confirm }}" }
@@ -135,4 +131,4 @@ jobs:
       - name: Decrypt, check hashes and restore into ephemeral Postgres
         env:
           P20_BACKUP_KEYS: ${{ secrets.P20_BACKUP_KEYS }}
-        run: python scripts/ops/backup_preserve_archive.py verify --out preserve-out
+        run: python scripts/ops/backup_preserve_archive.py verify --require-complete --out preserve-out

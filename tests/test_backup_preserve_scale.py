@@ -50,7 +50,7 @@ class ScaleTest(unittest.TestCase):
              mock.patch.object(m, "kv_list", lambda tok, prefix: [{"name": k, "expiration": None} for k in store if k.startswith(prefix)]), \
              mock.patch.object(m, "kv_get", lambda tok, k: store[k]), redirect_stdout(io.StringIO()):
             t0 = time.time()
-            man = m.main(["archive", "--out", d])  # contagens padrão: 51 / 18142
+            man = m.main(["archive", "--legacy-v1", "--day", "2026-10-14", "--expected-tables", "51", "--expected-rows", "18142", "--out", d])
             res = m.mode_verify(m.argparse.Namespace(out=d), restore=True)
             elapsed = time.time() - t0
             size = os.path.getsize(os.path.join(d, "archive.enc"))
@@ -77,7 +77,7 @@ class ScaleTest(unittest.TestCase):
              mock.patch.dict(os.environ, {"BACKUP_ARCHIVE_PASSPHRASE": PASS, "CLOUDFLARE_API_TOKEN": "t", "P20_BACKUP_KEYS": kb64}), \
              mock.patch.object(m, "kv_list", lambda tok, prefix: [{"name": k, "expiration": None} for k in store if k.startswith(prefix)]), \
              mock.patch.object(m, "kv_get", lambda tok, k: store[k]), redirect_stdout(io.StringIO()) as out:
-            man = m.main(["archive", "--day", day, "--out", d])
+            man = m.main(["archive", "--legacy-v1", "--day", day, "--expected-tables", "51", "--expected-rows", "18142", "--out", d])
             res = m.mode_verify(m.argparse.Namespace(out=d), restore=True)
             inner = m.decrypt(open(os.path.join(d, "archive.enc"), "rb").read(), PASS).decode()
         self.assertEqual(man["content_state"], m.ST_ENC_OK)
