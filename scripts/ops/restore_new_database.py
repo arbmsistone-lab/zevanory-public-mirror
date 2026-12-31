@@ -47,7 +47,7 @@ RUNTIME_ALTER = re.compile(r"alter table\s+(?:public\.)?([a-z_][a-z0-9_]*)\s+add
 
 
 def fail(msg):
-    print(f"::error title=RESTORE_NEW_DATABASE::{msg}")
+    print("::error title=RESTORE_NEW_DATABASE::" + (str(msg) if bpa.detailed_log() else bpa.public_reason(msg)))
     raise SystemExit(2)
 
 
@@ -178,7 +178,7 @@ def restore_full(env, tables_json, manifest_tables, extra_ddl=()):
         fail("target_not_empty")
     migrations = sorted(glob.glob(os.path.join(ROOT, "db", "migrations", "*.sql")))
     if len(migrations) != 30:
-        fail(f"migrations_expected_30_found_{len(migrations)}")
+        fail(f"migrations_expected_30 found={len(migrations)}")
     for m in migrations:
         psql(open(m, encoding="utf-8").read(), env)
     names, ddl = runtime_ddl()
@@ -326,9 +326,10 @@ def main(argv=None):
     report.update({"mode": a.mode, "day": manifest["day"], "contract": meta["contract"], "auth_state": meta["auth_state"],
                    "estado": "completo" if meta["contract"] == 2 and meta["auth_state"] == bpa.AUTH_OK else meta["auth_state"]})
     bpa.note("RESTORE_NEW_DATABASE", {k: v for k, v in report.items() if k != "tables"})
-    print(json.dumps({"tables": {t: v["rows"] for t, v in report["tables"].items()}}, sort_keys=True))
+    if bpa.detailed_log():
+        print(json.dumps({"tables": {t: v["rows"] for t, v in report["tables"].items()}}, sort_keys=True))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(bpa.guarded(main, "RESTORE_NEW_DATABASE", 2))

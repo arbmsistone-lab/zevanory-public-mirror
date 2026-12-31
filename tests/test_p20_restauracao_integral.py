@@ -118,8 +118,17 @@ def worker(db, scenario, out):
     return r.returncode, json.loads(last)
 
 
-def archive(kvfile, out, keys=KEY, extra_args=()):
-    env = dict(os.environ, BACKUP_ARCHIVE_PASSPHRASE=PASSPHRASE)
+def log_env(env, public):
+    """OE-010: os testes leem o log detalhado (dados sintéticos); public=True reproduz o log do GitHub Actions."""
+    env.pop("GITHUB_ACTIONS", None)
+    env["ZEVANORY_LOG_DETALHADO"] = "1"
+    if public:
+        env["GITHUB_ACTIONS"] = "true"
+    return env
+
+
+def archive(kvfile, out, keys=KEY, extra_args=(), public=False):
+    env = log_env(dict(os.environ, BACKUP_ARCHIVE_PASSPHRASE=PASSPHRASE), public)
     env.pop("P20_BACKUP_KEYS", None)
     if keys:
         env["P20_BACKUP_KEYS"] = keys
@@ -128,11 +137,20 @@ def archive(kvfile, out, keys=KEY, extra_args=()):
     return r
 
 
-def restore(out, dst, ddl, keys=KEY):
+def verify(out, db, keys=KEY, public=True, extra_args=("--require-complete",)):
+    env = log_env(dict(os.environ, PGDATABASE=db, BACKUP_ARCHIVE_PASSPHRASE=PASSPHRASE), public)
+    env.pop("P20_BACKUP_KEYS", None)
+    if keys:
+        env["P20_BACKUP_KEYS"] = keys
+    return subprocess.run([sys.executable, "-E", "scripts/ops/backup_preserve_archive.py", "verify", "--out", out, *extra_args],
+                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+
+
+def restore(out, dst, ddl, keys=KEY, public=False):
     ddlfile = os.path.join(out, "extra.sql")
     with open(ddlfile, "w", encoding="utf-8") as f:
         f.write(ddl)
-    env = dict(os.environ, PGDATABASE=dst, PGUSER=APP, BACKUP_ARCHIVE_PASSPHRASE=PASSPHRASE)
+    env = log_env(dict(os.environ, PGDATABASE=dst, PGUSER=APP, BACKUP_ARCHIVE_PASSPHRASE=PASSPHRASE), public)
     env.pop("P20_BACKUP_KEYS", None)
     if keys:
         env["P20_BACKUP_KEYS"] = keys
@@ -219,6 +237,33 @@ class RestauracaoIntegral(unittest.TestCase):
         # Credencial fica fora da cópia: no destino a tabela existe (criada pelo esquema), VAZIA; na origem tinha 1 linha.
         self.assertEqual(sh(dst, "select count(*) from public.z_oauth_tokens_sinteticos;").strip(), "0")
         type(self).results[label] = {"E": target, "parts": parts, "rows": rep["totals"]["rows"], "estado": rep["estado"]}
+
+    # ---------------- OE-010: log público e cópia completa ----------------
+    def test_o1_log_publico_nao_mostra_tabela_contagem_nem_kid(self):
+        src, dst, ddl, elig, kvfile, code, w, out = self.run_chain("o1", 94)
+        rows = sum(int(sh(src, f'select count(*) from public."{t}";').strip()) for t in elig)
+        a = archive(kvfile, out, extra_args=("--expected-tables", "94", "--expected-rows", str(rows), "--require-complete"), public=True)
+        self.assertEqual(a.returncode, 0, a.stdout + a.stderr)
+        fresh(dst)
+        v = verify(out, dst)
+        self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+        self.assertEqual(notice(v, "BACKUP_PRESERVE_VERIFY")["restored"], True)
+        fresh(dst, owner=APP)
+        r = restore(out, dst, ddl, public=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(notice(r, "RESTORE_NEW_DATABASE")["estado"], "completo")
+        # Falhas reais: contagem errada, chave ausente e banco de destino já ocupado.
+        bad = [archive(kvfile, out + "x", extra_args=("--expected-tables", "95", "--expected-rows", str(rows)), public=True),
+               archive(kvfile, out + "y", extra_args=("--expected-tables", "94", "--expected-rows", str(rows + 1)), public=True),
+               archive(kvfile, out + "z", keys=None, extra_args=("--require-complete",), public=True),
+               verify(out, dst, keys=None), restore(out, dst, ddl, public=True), verify(out, "banco_que_nao_existe")]
+        for x in bad:
+            self.assertNotEqual(x.returncode, 0)
+        self.assertFalse(os.path.exists(out + "z"), "cópia opaca não chega ao disco")
+        kid = json.loads(json.load(open(kvfile, encoding="utf-8"))["zpc:backup:v1:report"])["auth"]["kid"]
+        text = "\n".join(x.stdout + x.stderr for x in [a, v, r, *bad])
+        for word in [*elig, kid, "Traceback", str(rows), str(rows + 1)]:
+            self.assertNotRegex(text, r"(?<![0-9A-Za-z_])" + re.escape(word) + r"(?![0-9A-Za-z_])")
 
     # ---------------- positivos ----------------
     def test_p1_88_tabelas_3_partes(self):

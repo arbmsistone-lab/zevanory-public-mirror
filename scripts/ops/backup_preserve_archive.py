@@ -53,14 +53,48 @@ KID_RE = re.compile(r"^[0-9a-f]{16}$")
 ST_PLAIN, ST_ENC_OK, ST_ENC_OPAQUE = "claro_verificado", "cifrado_verificado_conteudo", "cifrado_nao_verificado_conteudo"
 
 
+PUBLIC_NOTE = ("day", "parts", "part_expirations", "ciphertext_sha256", "source_expires_first", "expected_counts", "content_state", "contract",
+               "auth_state", "complete", "hashes", "restored", "estado", "mode", "expires_at", "min_days", "ok", "written")
+CODE_RE = re.compile(r"^[A-Za-z0-9_]+")
+SAFE_DETAIL = re.compile(r"\b(?:part|parts|sqlstate|expires_at|min_days)=[0-9A-Za-z:.+-]{1,40}(?= |$)")
+
+
+def detailed_log():
+    """Detalhe (nomes, contagens) só em teste ou uso local. No GitHub Actions o log é público: nunca, mesmo se pedido."""
+    return os.environ.get("ZEVANORY_LOG_DETALHADO") == "1" and os.environ.get("GITHUB_ACTIONS") != "true"
+
+
 def note(title, payload):
-    """Anotação pública: só metadados (nomes de tabela, contagens, hashes)."""
+    """Anotação pública: só campos da lista fechada. Nome de tabela, contagem, hash por parte e kid nunca saem."""
+    if not detailed_log():
+        payload = {k: v for k, v in payload.items() if k in PUBLIC_NOTE and (isinstance(v, (str, int, bool, type(None))) or k == "part_expirations")}
     print(f"::notice title={title}::" + json.dumps(payload, ensure_ascii=True, separators=(",", ":"))[:3500], flush=True)
 
 
+def public_reason(msg):
+    """Só o código do erro e campos numéricos conhecidos; o resto da mensagem pode citar tabela, contagem ou valor."""
+    msg = str(msg)
+    m = CODE_RE.match(msg)
+    return " ".join([m.group(0) if m else "erro"] + SAFE_DETAIL.findall(msg))[:200]
+
+
 def fail(msg):
-    print("::error title=BACKUP_PRESERVE::" + re.sub(r"[^A-Za-z0-9_.:,=/ -]", "", str(msg))[:300], flush=True)
+    text = re.sub(r"[^A-Za-z0-9_.:,=/ -]", "", str(msg))[:300] if detailed_log() else public_reason(msg)
+    print("::error title=BACKUP_PRESERVE::" + text, flush=True)
     sys.exit(1)
+
+
+def guarded(run, title, code=1):
+    """Exceção não prevista: o rastro do Python pode citar dado ou nome. Publica só o tipo."""
+    try:
+        return run()
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001
+        if detailed_log():
+            raise
+        print(f"::error title={title}::excecao tipo={type(e).__name__}", flush=True)
+        raise SystemExit(code) from None
 
 
 def sha256_hex(b):
@@ -360,6 +394,10 @@ def passphrase_or_fail():
 
 
 # ---------------- modos ----------------
+def iso(epoch):
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat() if epoch else None
+
+
 def mode_inspect(args, token):
     keys = neon_part_keys(token, args.day)
     report_text = read_report(token, args.day)
@@ -369,8 +407,8 @@ def mode_inspect(args, token):
         contract = 2
     else:
         expected, contract = list(range(PARTS)), 1
-    note("BACKUP_PRESERVE_INSPECT", {"day": args.day, "contract": contract, "keys": sorted(keys),
-         "expected": [bundle_key(args.day, p) for p in expected]})
+    note("BACKUP_PRESERVE_INSPECT", {"day": args.day, "contract": contract, "parts": len(keys),
+         "part_expirations": {str(p): iso(v) for p, v in sorted(keys.items())}})
     if set(expected) - set(keys):
         fail("missing_parts " + ",".join(bundle_key(args.day, p) for p in sorted(set(expected) - set(keys))))
     if set(keys) - set(expected):
@@ -479,6 +517,8 @@ def mode_archive(args, token):
                               {bundle_key(args.day, p): {"expiration": keys.get(p)} for p in sorted(raw)}, info)
     manifest.update({"contract": contract, "auth_state": auth_state,
                      "complete": contract == 2 and auth_state == AUTH_OK and content_state(info) != ST_ENC_OPAQUE})
+    if args.require_complete and not manifest["complete"]:
+        fail("archive_not_complete")  # opaca, sem autenticação ou legada: não sai do processo
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "archive.enc"), "wb") as f:
         f.write(blob)
@@ -489,7 +529,7 @@ def mode_archive(args, token):
         f.write(encrypt(json.dumps(manifest, sort_keys=True).encode("utf-8"), passphrase))
     limits = [k for k in keys.values() if k]
     note("BACKUP_PRESERVE_ARCHIVE", {"day": args.day, "parts": len(raw), "ciphertext_sha256": manifest["ciphertext_sha256"],
-                                     "source_expires_first": dt.datetime.fromtimestamp(min(limits), dt.timezone.utc).isoformat() if limits else None,
+                                     "source_expires_first": iso(min(limits)) if limits else None,
                                      "expected_counts": "conferido" if args.expected_tables and content_state(info) != ST_ENC_OPAQUE else "nao_conferido",
                                      "content_state": manifest["content_state"], "contract": contract, "auth_state": auth_state, "complete": manifest["complete"]})
     return manifest
@@ -545,6 +585,11 @@ def restore_into_postgres(tables_json):
     return counts
 
 
+def expected_tables_v2(rep):
+    """Tabelas elegíveis do plano autenticado: a cobertura exigida, não a que por acaso veio."""
+    return rep["plan"]["eligible"]
+
+
 def mode_verify(args, _token=None, restore=True):
     passphrase = passphrase_or_fail()
     manifest = load_manifest(args.out, passphrase)
@@ -585,7 +630,12 @@ def mode_verify(args, _token=None, restore=True):
     result = {"day": doc["day"], "tables": len(tables), "rows": sum(t["rows"] for t in tables.values()), "hashes": "ok",
               "content_state": state, "parts": {str(p): i["state"] for p, i in sorted(info.items())}}
     if state == ST_ENC_OPAQUE:
-        print("::warning title=BACKUP_PRESERVE_NAO_VERIFICADO::" + json.dumps(result["parts"], separators=(",", ":")), flush=True)
+        print("::warning title=BACKUP_PRESERVE_NAO_VERIFICADO::" + ST_ENC_OPAQUE, flush=True)
+    if getattr(args, "require_complete", False):
+        if not (manifest.get("complete") is True and doc.get("report") is not None and state != ST_ENC_OPAQUE and len(plain) == len(raw) and st == AUTH_OK):
+            fail("archive_not_complete")
+        if set(expected_tables_v2(rep)) != set(tables):
+            fail("coverage_incomplete")
     if restore:
         tables_json = {}
         for b in plain.values():
@@ -595,6 +645,7 @@ def mode_verify(args, _token=None, restore=True):
         if bad:
             fail("restore_count_mismatch " + ",".join(bad[:10]))
         result["restore"] = {"tables": len(counts), "rows": sum(counts.values()), "ok": True}
+        result["restored"] = True
     note("BACKUP_PRESERVE_VERIFY", result)
     return result
 
@@ -628,6 +679,8 @@ def main(argv=None):
     ap.add_argument("--confirm", default="")
     ap.add_argument("--kv-fixture", default="")
     ap.add_argument("--legacy-v1", action="store_true")
+    ap.add_argument("--require-complete", action="store_true")
+    ap.add_argument("--expected-from-event", action="store_true")
     ap.add_argument("--created-at", default="")
     ap.add_argument("--expires-at", default="")
     ap.add_argument("--min-days", type=int, default=90)
@@ -641,6 +694,13 @@ def main(argv=None):
         fail("invalid_day")
     if args.mode == "verify":
         return mode_verify(args)
+    if args.expected_from_event:
+        # Lidas do arquivo do evento: como env do passo, o GitHub imprimiria os valores no log público.
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            inp = json.load(f).get("inputs") or {}
+        if not all(re.fullmatch(r"[1-9][0-9]{0,8}", str(inp.get(k, ""))) for k in ("expected_tables", "expected_rows")):
+            fail("expected_counts_required")
+        args.expected_tables, args.expected_rows = int(inp["expected_tables"]), int(inp["expected_rows"])
     if args.mode == "archive" and not args.kv_fixture and not (args.expected_tables > 0 and args.expected_rows > 0):
         fail("expected_counts_required")
     global KV_FIXTURE
@@ -662,4 +722,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    guarded(main, "BACKUP_PRESERVE")

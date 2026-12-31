@@ -65,8 +65,8 @@ jobs:
         run: python scripts/ops/backup_preserve_archive.py inspect --day "$IN_DAY"
       - name: Archive (encrypt + manifest)
         if: inputs.mode == 'archive'
-        env: { IN_DAY: "${{ inputs.day }}", IN_TABLES: "${{ inputs.expected_tables }}", IN_ROWS: "${{ inputs.expected_rows }}", P20_BACKUP_KEYS: "${{ secrets.P20_BACKUP_KEYS }}" }
-        run: python scripts/ops/backup_preserve_archive.py archive --day "$IN_DAY" --expected-tables "$IN_TABLES" --expected-rows "$IN_ROWS" --out preserve-out
+        env: { IN_DAY: "${{ inputs.day }}", P20_BACKUP_KEYS: "${{ secrets.P20_BACKUP_KEYS }}" }
+        run: python scripts/ops/backup_preserve_archive.py archive --day "$IN_DAY" --expected-from-event --require-complete --out preserve-out
       - name: Upload encrypted archive (90 days)
         id: upload
         if: inputs.mode == 'archive'
@@ -131,4 +131,4 @@ jobs:
       - name: Decrypt, check hashes and restore into ephemeral Postgres
         env:
           P20_BACKUP_KEYS: ${{ secrets.P20_BACKUP_KEYS }}
-        run: python scripts/ops/backup_preserve_archive.py verify --out preserve-out
+        run: python scripts/ops/backup_preserve_archive.py verify --require-complete --out preserve-out
