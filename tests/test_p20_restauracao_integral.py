@@ -204,8 +204,10 @@ class RestauracaoIntegral(unittest.TestCase):
         self.assertEqual((w["parts"], w["eligible"], w["auth"]), (parts, target, "autenticado"))
         a = archive(kvfile, out)
         self.assertEqual(a.returncode, 0, a.stdout[-600:] + a.stderr[-600:])
-        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as fh:
-            man = json.load(fh)
+        # OE-009: contagem esperada errada reprova também no contrato v2.
+        x = archive(kvfile, out + "x", extra_args=("--expected-tables", str(target + 1)))
+        self.assertIn("tables_mismatch", x.stdout); self.assertNotEqual(x.returncode, 0)
+        man = rnd.bpa.load_manifest(out, PASSPHRASE)
         self.assertEqual((man["contract"], man["auth_state"], man["complete"], man["totals"]["tables"], man["totals"]["parts"]),
                          (2, "autenticado", True, target, parts))
         fresh(dst, owner=APP)
@@ -281,6 +283,7 @@ class RestauracaoIntegral(unittest.TestCase):
             t = next(iter(r["parts_detail"][0]["tables"]))
             r["parts_detail"][0]["tables"][t]["rows"] += 1
             kv["zpc:backup:v1:report"] = json.dumps(r)
+            kv["zpc:backup:v1:report:dia:" + DAY] = json.dumps(r)  # OE-009: a cópia por dia também é conferida pelo HMAC
         r = self._tampered("n5", mut)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("report_hmac_invalid", r.stdout)
@@ -309,8 +312,7 @@ class RestauracaoIntegral(unittest.TestCase):
         src, dst, ddl, elig, kvfile, code, w, out = self.run_chain("n8", 94)
         a = archive(kvfile, out, keys=None)
         self.assertEqual(a.returncode, 0, a.stdout[-600:])
-        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as fh:
-            man = json.load(fh)
+        man = rnd.bpa.load_manifest(out, PASSPHRASE)
         self.assertEqual((man["auth_state"], man["complete"], man["content_state"]), ("nao_autenticado", False, "cifrado_nao_verificado_conteudo"))
         fresh(dst, owner=APP)
         r = restore(out, dst, ddl, keys=None)
@@ -347,10 +349,9 @@ class RestauracaoIntegral(unittest.TestCase):
         self.assertTrue(json.loads(r.stdout.strip().splitlines()[-1])["ok"])
         out = os.path.join(self.tmp, "v1.arc")
         # Legado: as contagens esperadas vêm do operador (padrão antigo = dia 14/10); aqui, as 70 tabelas da origem.
-        a = archive(kvfile, out, extra_args=("--expected-tables", "70", "--expected-rows", "0"))
+        a = archive(kvfile, out, extra_args=("--legacy-v1", "--expected-tables", "70", "--expected-rows", "0"))
         self.assertEqual(a.returncode, 0, a.stdout[-600:])
-        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as fh:
-            man = json.load(fh)
+        man = rnd.bpa.load_manifest(out, PASSPHRASE)
         self.assertEqual((man["contract"], man["auth_state"], man["complete"], man["totals"]["parts"]), (1, "legado_nao_autenticado", False, 3))
         fresh(dst, owner=APP)
         rr = restore(out, dst, ddl)
@@ -420,8 +421,7 @@ class RestauracaoIntegral(unittest.TestCase):
         self.assertTrue(w["linha_pg_intacta"], "a linha de controle do dia concluído não pode mudar")
         a = archive(kvfile, out)
         self.assertEqual(a.returncode, 0, a.stdout[-600:])
-        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as fh:
-            man = json.load(fh)
+        man = rnd.bpa.load_manifest(out, PASSPHRASE)
         self.assertEqual((man["auth_state"], man["complete"]), ("autenticado", True))
         fresh(dst, owner=APP)
         r = restore(out, dst, ddl)
@@ -455,8 +455,7 @@ class RestauracaoIntegral(unittest.TestCase):
         self.assertEqual(w["kv_alteradas_por_b"], [], "B retomada não pode alterar nenhuma chave de A")
         a = archive(kvfile, out)
         self.assertEqual(a.returncode, 0, a.stdout[-600:])
-        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as fh:
-            man = json.load(fh)
+        man = rnd.bpa.load_manifest(out, PASSPHRASE)
         self.assertEqual((man["auth_state"], man["complete"]), ("autenticado", True))
         fresh(dst, owner=APP)
         r = restore(out, dst, ddl)
@@ -479,8 +478,7 @@ class RestauracaoIntegral(unittest.TestCase):
     def _archivable_and_restorable(self, src, dst, ddl, elig, kvfile, out):
         a = archive(kvfile, out)
         self.assertEqual(a.returncode, 0, a.stdout[-600:])
-        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as fh:
-            man = json.load(fh)
+        man = rnd.bpa.load_manifest(out, PASSPHRASE)
         self.assertEqual((man["auth_state"], man["complete"]), ("autenticado", True))
         fresh(dst, owner=APP)
         r = restore(out, dst, ddl)

@@ -261,8 +261,7 @@ def load_archive(out_dir):
     P20_BACKUP_KEYS; sem a chave a restauração recusa (nunca restaura conteúdo não verificado). Com relatório v2
     embutido, o HMAC é conferido de novo e o conjunto de tabelas tem de ser exatamente o das elegíveis do plano."""
     passphrase = bpa.passphrase_or_fail()
-    with open(os.path.join(out_dir, "manifest.json"), encoding="utf-8") as f:
-        manifest = json.load(f)
+    manifest = bpa.load_manifest(out_dir, bpa.passphrase_or_fail())
     with open(os.path.join(out_dir, "archive.enc"), "rb") as f:
         blob = f.read()
     if bpa.sha256_hex(blob) != manifest["ciphertext_sha256"]:
