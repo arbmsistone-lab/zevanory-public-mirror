@@ -56,7 +56,7 @@ ST_PLAIN, ST_ENC_OK, ST_ENC_OPAQUE = "claro_verificado", "cifrado_verificado_con
 PUBLIC_NOTE = ("day", "parts", "part_expirations", "ciphertext_sha256", "source_expires_first", "expected_counts", "content_state", "contract",
                "auth_state", "complete", "hashes", "restored", "estado", "mode", "expires_at", "min_days", "ok", "written")
 CODE_RE = re.compile(r"^[A-Za-z0-9_]+")
-SAFE_DETAIL = re.compile(r"\b(?:part|parts|sqlstate|expires_at|min_days)=[0-9A-Za-z:.+-]{1,40}(?= |$)")
+SAFE_DETAIL = re.compile(r"\b(?:part|parts|sqlstate|expires_at|min_days)=[0-9A-Za-z:.+-]{1,40}(?= |$)|(?<= )[a-z0-9._-]{1,80}\.mjs(?= |$)")
 
 
 def detailed_log():
@@ -72,7 +72,8 @@ def note(title, payload):
 
 
 def public_reason(msg):
-    """Só o código do erro e campos numéricos conhecidos; o resto da mensagem pode citar tabela, contagem ou valor."""
+    """Só o código do erro, campos conhecidos e nome de arquivo-fonte .mjs (público, exigido pelo gate de DDL).
+    O resto da mensagem pode citar tabela, contagem ou valor."""
     msg = str(msg)
     m = CODE_RE.match(msg)
     return " ".join([m.group(0) if m else "erro"] + SAFE_DETAIL.findall(msg))[:200]

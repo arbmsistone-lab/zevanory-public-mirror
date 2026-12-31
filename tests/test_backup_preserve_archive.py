@@ -373,6 +373,10 @@ class PublicLogTests(unittest.TestCase):
                     self.clean(self.out(lambda: m.fail(msg))); n += 1
         self.assertGreater(n, 60)
 
+    def test_public_source_file_name_survives_but_nothing_beside_it(self):
+        t = self.clean(self.out(lambda: m.fail(f"runtime_ddl_interpolated fixture.mjs {self.TAB} {self.N}")))
+        self.assertIn("runtime_ddl_interpolated fixture.mjs", t)
+
     def test_note_keeps_only_the_closed_list(self):
         p = {"day": "2026-01-01", "tables": self.N, "rows": self.N, "nome": self.TAB, "totals": {"rows": self.N}, "restore": {"rows": self.N}, "parts": {self.TAB: 1}, "complete": True}
         self.assertEqual(json.loads(self.clean(self.out(lambda: m.note("T", p))).split("::", 2)[2]), {"day": "2026-01-01", "complete": True})
