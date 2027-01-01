@@ -1,9 +1,9 @@
 {
   "schema": "zevanory.p18.cf-dispatch.v1",
-  "run_id": "53070060837",
-  "started_at": "2027-01-01T01:35:37.982Z",
-  "window_id": "p18w-20270101T0135Z",
-  "dispatched_at": "2027-01-01T01:35:24.617Z",
-  "dispatch_to_start_s": 13,
+  "run_id": "53070625079",
+  "started_at": "2027-01-01T01:40:36.681Z",
+  "window_id": "p18w-20270101T0140Z",
+  "dispatched_at": "2027-01-01T01:40:24.660Z",
+  "dispatch_to_start_s": 12,
   "duplicate": false
 }
